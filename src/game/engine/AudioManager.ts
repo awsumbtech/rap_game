@@ -6,8 +6,12 @@ export class AudioManager {
   private lastCastSoundAt: Record<string, number> = {};
 
   constructor() {
-    const saved = localStorage.getItem('rap_game_muted');
-    if (saved === '1') this.muted = true;
+    try {
+      const saved = localStorage.getItem('rap_game_muted');
+      if (saved === '1') this.muted = true;
+    } catch {
+      // Ignore storage restrictions in sandboxed previews
+    }
   }
 
   public isMuted(): boolean {
@@ -16,7 +20,11 @@ export class AudioManager {
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
-    localStorage.setItem('rap_game_muted', this.muted ? '1' : '0');
+    try {
+      localStorage.setItem('rap_game_muted', this.muted ? '1' : '0');
+    } catch {
+      // Ignore storage restrictions in sandboxed previews
+    }
     return this.muted;
   }
 

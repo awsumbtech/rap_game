@@ -4,6 +4,7 @@ import { InputController } from './game/engine/InputController';
 import { Renderer } from './game/render/Renderer';
 import { HudController } from './ui/HudController';
 
+const app = document.getElementById('app') as HTMLElement;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
 
@@ -15,6 +16,10 @@ new InputController(canvas, engine, {
 });
 
 window.addEventListener('resize', () => renderer.resize());
+if (typeof ResizeObserver !== 'undefined' && app) {
+  new ResizeObserver(() => renderer.resize()).observe(app);
+}
+window.requestAnimationFrame(() => renderer.resize());
 
 let lastTime = performance.now();
 let hudAccumulator = 0;

@@ -22,8 +22,9 @@ export class Renderer {
 
   public resize(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    const parent = this.canvas.parentElement;
+    this.width = Math.max(320, parent?.clientWidth || window.innerWidth || 800);
+    this.height = Math.max(320, parent?.clientHeight || window.innerHeight || 600);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;

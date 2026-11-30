@@ -2052,7 +2052,11 @@ export class GameEngine {
   }
 
   public resetSave(): void {
-    localStorage.removeItem(SAVE_KEY);
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // Ignore storage restrictions in sandboxed previews
+    }
     this.player = this.createInitialPlayer();
     this.initFloatingWeapons();
     this.projectiles = [];
