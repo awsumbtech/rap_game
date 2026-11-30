@@ -4,6 +4,7 @@ export class InputController {
   private keys = new Set<string>();
   private activePointerId: number | null = null;
   private onToggleBag?: () => void;
+  private onToggleDebug?: () => void;
 
   private canvas: HTMLCanvasElement;
   private engine: GameEngine;
@@ -11,11 +12,12 @@ export class InputController {
   constructor(
     canvas: HTMLCanvasElement,
     engine: GameEngine,
-    opts?: { onToggleBag?: () => void },
+    opts?: { onToggleBag?: () => void; onToggleDebug?: () => void },
   ) {
     this.canvas = canvas;
     this.engine = engine;
     this.onToggleBag = opts?.onToggleBag;
+    this.onToggleDebug = opts?.onToggleDebug;
     this.bindEvents();
   }
 
@@ -43,6 +45,11 @@ export class InputController {
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.engine.audio.unlock();
     const k = e.key.toLowerCase();
+    if (k === '`' || k === 'f1') {
+      e.preventDefault();
+      this.onToggleDebug?.();
+      return;
+    }
     if (k === 'b' || k === 'i' || k === 'tab') {
       e.preventDefault();
       this.onToggleBag?.();

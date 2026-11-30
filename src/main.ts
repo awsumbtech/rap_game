@@ -13,6 +13,7 @@ const renderer = new Renderer(canvas);
 const hud = new HudController(hudRoot, engine, renderer);
 new InputController(canvas, engine, {
   onToggleBag: () => hud.toggleBag(),
+  onToggleDebug: () => hud.toggleDebug(),
 });
 
 window.addEventListener('resize', () => renderer.resize());

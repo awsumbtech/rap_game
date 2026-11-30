@@ -1,5 +1,6 @@
 import { ELEMENT_ORDER, ELEMENTS, getArmoredElements } from '../game/data/elements';
 import { ARMORS, BOSS_SLOT_UNLOCK_NAMES, WEAPONS } from '../game/data/gear';
+import { TELEPORT_TARGETS } from '../game/data/world';
 import type { GameEngine } from '../game/engine/GameEngine';
 import type { Renderer } from '../game/render/Renderer';
 import type { HudSnapshot, ToastNotification } from '../game/types';
@@ -10,6 +11,8 @@ export class HudController {
   private bagTab: 'weapons' | 'armor' = 'weapons';
   private selectedSlotIndex = 0;
   private helpOpen = false;
+  private debugOpen = false;
+  private debugPaused = false;
   private resetConfirmUntil = 0;
 
   // Cached DOM refs
@@ -17,6 +20,7 @@ export class HudController {
   private hpText!: HTMLElement;
   private regenBadge!: HTMLElement;
   private powerText!: HTMLElement;
+  private armorText!: HTMLElement;
   private statsSubText!: HTMLElement;
   private zoneNameEl!: HTMLElement;
   private zoneSubEl!: HTMLElement;
@@ -35,6 +39,20 @@ export class HudController {
   private bagSlotStrip!: HTMLElement;
   private toastContainer!: HTMLElement;
   private helpModal!: HTMLElement;
+  private debugDrawer!: HTMLElement;
+  private debugBtn!: HTMLButtonElement;
+  private debugTelemetryEl!: HTMLElement;
+  private dbgDiffSlider!: HTMLInputElement;
+  private dbgDiffVal!: HTMLElement;
+  private dbgObjSlider!: HTMLInputElement;
+  private dbgObjVal!: HTMLElement;
+  private dbgPerkSlider!: HTMLInputElement;
+  private dbgPerkVal!: HTMLElement;
+  private dbgSpeedSlider!: HTMLInputElement;
+  private dbgSpeedVal!: HTMLElement;
+  private dbgGodCheck!: HTMLInputElement;
+  private dbgOverlayCheck!: HTMLInputElement;
+  private dbgPauseCheck!: HTMLInputElement;
   private muteBtn!: HTMLButtonElement;
   private mapBtn!: HTMLButtonElement;
   private resetBtn!: HTMLButtonElement;
@@ -56,11 +74,24 @@ export class HudController {
   }
 
   private buildShell(): void {
+    const landButtons = TELEPORT_TARGETS.filter((t) => t.category === 'land')
+      .map(
+        (t) =>
+          `<button class="dbg-chip" data-tp-x="${t.x}" data-tp-y="${t.y}" data-tp-label="${t.label}">${t.label}</button>`,
+      )
+      .join('');
+    const bossButtons = TELEPORT_TARGETS.filter((t) => t.category === 'boss')
+      .map(
+        (t) =>
+          `<button class="dbg-chip boss" data-tp-x="${t.x}" data-tp-y="${t.y}" data-tp-label="${t.label}">${t.label}</button>`,
+      )
+      .join('');
+
     this.root.innerHTML = `
       <div class="hud-top-left" aria-label="Character status">
         <div class="status-card">
           <div class="hp-row">
-            <span class="hp-label">VITALITY</span>
+            <span class="hp-label">LIFE</span>
             <span class="hp-value" id="hud-hp-text">120 / 120</span>
             <span class="regen-pill" id="hud-regen-badge">+24/s · Sanctuary</span>
           </div>
@@ -68,9 +99,15 @@ export class HudController {
             <div class="hp-fill" id="hud-hp-fill"></div>
           </div>
           <div class="stat-row">
-            <div class="stat-chip">
-              <span class="stat-key">SPELL POWER</span>
-              <span class="stat-val" id="hud-power-text">12</span>
+            <div class="stat-group">
+              <div class="stat-chip">
+                <span class="stat-key">PWR</span>
+                <span class="stat-val power" id="hud-power-text">12</span>
+              </div>
+              <div class="stat-chip">
+                <span class="stat-key">ARM</span>
+                <span class="stat-val armor" id="hud-armor-text">4 (4%)</span>
+              </div>
             </div>
             <div class="stat-meta" id="hud-stats-sub">0 broken · 0 slain</div>
           </div>
@@ -97,11 +134,79 @@ export class HudController {
       </div>
 
       <div class="hud-top-right">
+        <button class="icon-btn" id="btn-debug" title="Open Testing Debugger (\` or F1)">Debug</button>
         <button class="icon-btn" id="btn-mute" title="Toggle Sound">SFX On</button>
         <button class="icon-btn" id="btn-map" title="Toggle Minimap">Map</button>
         <button class="icon-btn" id="btn-help" title="Controls & Guide">?</button>
         <button class="icon-btn danger" id="btn-reset" title="Reset Progress">Reset</button>
       </div>
+
+      <aside class="debug-drawer hidden" id="debug-drawer" aria-label="Testing Debugger">
+        <div class="dbg-head">
+          <div>
+            <div class="dbg-title">Testing Debugger</div>
+            <div class="dbg-telemetry" id="dbg-telemetry">60 FPS · (0, 0)</div>
+          </div>
+          <button class="close-btn small" id="btn-debug-close" aria-label="Close Debugger">✕</button>
+        </div>
+
+        <div class="dbg-scroll">
+          <div class="dbg-section">
+            <div class="dbg-section-title">Difficulty &amp; Balance Sliders</div>
+            <label class="dbg-slider-row">
+              <span>Difficulty <strong id="dbg-diff-val">1.0×</strong></span>
+              <input type="range" id="dbg-diff-slider" min="0.2" max="5" step="0.1" value="1" />
+            </label>
+            <label class="dbg-slider-row">
+              <span>Object Toughness <strong id="dbg-obj-val">1.0×</strong></span>
+              <input type="range" id="dbg-obj-slider" min="0.25" max="6" step="0.25" value="1" />
+            </label>
+            <label class="dbg-slider-row">
+              <span>Perk Gain Rate <strong id="dbg-perk-val">1.0×</strong></span>
+              <input type="range" id="dbg-perk-slider" min="0.5" max="10" step="0.5" value="1" />
+            </label>
+            <label class="dbg-slider-row">
+              <span>Move Speed <strong id="dbg-speed-val">235</strong></span>
+              <input type="range" id="dbg-speed-slider" min="150" max="520" step="10" value="235" />
+            </label>
+          </div>
+
+          <div class="dbg-section">
+            <div class="dbg-section-title">Toggles &amp; World Tools</div>
+            <div class="dbg-toggle-row">
+              <label class="dbg-check"><input type="checkbox" id="dbg-god" /> God Mode</label>
+              <label class="dbg-check"><input type="checkbox" id="dbg-overlay" /> Wall/Aggro Lines</label>
+              <label class="dbg-check"><input type="checkbox" id="dbg-pause" /> Pause Sim</label>
+            </div>
+            <div class="dbg-btn-grid">
+              <button class="dbg-btn" id="dbg-heal">Full Heal</button>
+              <button class="dbg-btn" id="dbg-slots">Unlock 4 Slots</button>
+              <button class="dbg-btn accent" id="dbg-gear">Grant All Gear</button>
+              <button class="dbg-btn" id="dbg-respawn">Respawn All</button>
+            </div>
+          </div>
+
+          <div class="dbg-section">
+            <div class="dbg-section-title">Add Permanent Perks</div>
+            <div class="dbg-btn-grid four">
+              <button class="dbg-btn perk-pwr" data-add-perk="power" data-add-amt="25">+25 PWR</button>
+              <button class="dbg-btn perk-life" data-add-perk="life" data-add-amt="150">+150 HP</button>
+              <button class="dbg-btn perk-reg" data-add-perk="regen" data-add-amt="4">+4 REG</button>
+              <button class="dbg-btn perk-arm" data-add-perk="armor" data-add-amt="25">+25 ARM</button>
+            </div>
+          </div>
+
+          <div class="dbg-section">
+            <div class="dbg-section-title">Warp to Land</div>
+            <div class="dbg-chip-grid">${landButtons}</div>
+          </div>
+
+          <div class="dbg-section">
+            <div class="dbg-section-title">Warp to Boss</div>
+            <div class="dbg-chip-grid">${bossButtons}</div>
+          </div>
+        </div>
+      </aside>
 
       <div class="toast-stack" id="hud-toasts"></div>
 
@@ -147,10 +252,11 @@ export class HudController {
             <button class="close-btn" id="btn-help-close" aria-label="Close Guide">✕</button>
           </div>
           <ul class="help-list">
-            <li><strong>Move:</strong> Use <code>WASD</code> / <code>Arrow Keys</code> or <strong>Click &amp; Drag</strong> anywhere to steer with the virtual joystick. Your orbiting spells cast automatically.</li>
-            <li><strong>Ring 1 (Neutral):</strong> No weaknesses or buffs — shatter crystals &amp; fight wisps to grow Spell Power and Max HP, then beat <strong>Voltaic Warden</strong> (East) to unlock Slot 2 &amp; Lightning.</li>
-            <li><strong>Outer Ring Sectors:</strong> Ring 2 (3 sectors) and Ring 3 (4 sectors) introduce elemental weaknesses, buffs, and armor against older magic types — press <code>B</code> to swap gear for each sector!</li>
-            <li><strong>Sanctuary Fast Healing:</strong> Step back into <strong>Sanctuary Heart</strong> or outer Wayshrines to heal rapidly while enemies leash away.</li>
+            <li><strong>Move:</strong> Use <code>WASD</code> / <code>Arrow Keys</code> or <strong>Click &amp; Drag</strong> anywhere. Follow the carved stone walls to find the glowing <strong>Gateway Entryways</strong> into each land.</li>
+            <li><strong>Single-Perk Icons:</strong> Every breakable object and enemy displays an icon above it showing the exact permanent stat it grants: <strong>Star = Power</strong>, <strong>Heart = Life</strong>, <strong>Droplet = Regen</strong>, <strong>Shield = Armor</strong>.</li>
+            <li><strong>Ring 1 (Neutral):</strong> No weaknesses or buffs — farm stats and defeat <strong>Voltaic Warden</strong> (East) to unlock Slot 2 &amp; Lightning.</li>
+            <li><strong>Walled Outer Lands:</strong> Ring 2 (3 lands) and Ring 3 (4 lands) have distinct walls, 2–3 entryways, sector buffs, and elemental armor — press <code>B</code> to swap gear in your Bag!</li>
+            <li><strong>Testing Debugger:</strong> Click <strong>Debug</strong> (or press <code>\`</code> / <code>F1</code>) to adjust Difficulty, Object Toughness, Perk Rate, God Mode, Grant All Gear, or warp to any land/boss.</li>
           </ul>
         </div>
       </div>
@@ -160,6 +266,7 @@ export class HudController {
     this.hpText = this.root.querySelector('#hud-hp-text')!;
     this.regenBadge = this.root.querySelector('#hud-regen-badge')!;
     this.powerText = this.root.querySelector('#hud-power-text')!;
+    this.armorText = this.root.querySelector('#hud-armor-text')!;
     this.statsSubText = this.root.querySelector('#hud-stats-sub')!;
     this.zoneNameEl = this.root.querySelector('#hud-zone-name')!;
     this.zoneSubEl = this.root.querySelector('#hud-zone-sub')!;
@@ -178,12 +285,28 @@ export class HudController {
     this.bagSlotStrip = this.root.querySelector('#bag-slot-strip')!;
     this.toastContainer = this.root.querySelector('#hud-toasts')!;
     this.helpModal = this.root.querySelector('#help-modal')!;
+    this.debugDrawer = this.root.querySelector('#debug-drawer')!;
+    this.debugBtn = this.root.querySelector('#btn-debug')!;
+    this.debugTelemetryEl = this.root.querySelector('#dbg-telemetry')!;
+    this.dbgDiffSlider = this.root.querySelector('#dbg-diff-slider')!;
+    this.dbgDiffVal = this.root.querySelector('#dbg-diff-val')!;
+    this.dbgObjSlider = this.root.querySelector('#dbg-obj-slider')!;
+    this.dbgObjVal = this.root.querySelector('#dbg-obj-val')!;
+    this.dbgPerkSlider = this.root.querySelector('#dbg-perk-slider')!;
+    this.dbgPerkVal = this.root.querySelector('#dbg-perk-val')!;
+    this.dbgSpeedSlider = this.root.querySelector('#dbg-speed-slider')!;
+    this.dbgSpeedVal = this.root.querySelector('#dbg-speed-val')!;
+    this.dbgGodCheck = this.root.querySelector('#dbg-god')!;
+    this.dbgOverlayCheck = this.root.querySelector('#dbg-overlay')!;
+    this.dbgPauseCheck = this.root.querySelector('#dbg-pause')!;
     this.muteBtn = this.root.querySelector('#btn-mute')!;
     this.mapBtn = this.root.querySelector('#btn-map')!;
     this.resetBtn = this.root.querySelector('#btn-reset')!;
 
     this.muteBtn.textContent = this.engine.audio.isMuted() ? 'SFX Off' : 'SFX On';
+    this.syncDebuggerInputs();
 
+    // Main HUD controls
     this.root.querySelector('#btn-bag')!.addEventListener('click', () => this.toggleBag());
     this.root.querySelector('#btn-bag-close')!.addEventListener('click', () => this.setBagOpen(false));
     this.bagModal.addEventListener('click', (e) => {
@@ -221,13 +344,88 @@ export class HudController {
       if (e.target === this.helpModal) this.setHelpOpen(false);
     });
 
+    // Debugger Drawer bindings
+    this.debugBtn.addEventListener('click', () => this.toggleDebug());
+    this.root.querySelector('#btn-debug-close')!.addEventListener('click', () => this.setDebugOpen(false));
+
+    this.dbgDiffSlider.addEventListener('input', () => {
+      const v = Number(this.dbgDiffSlider.value);
+      this.engine.setDifficulty(v);
+      this.dbgDiffVal.textContent = `${v.toFixed(1)}×`;
+    });
+    this.dbgObjSlider.addEventListener('input', () => {
+      const v = Number(this.dbgObjSlider.value);
+      this.engine.setObjectToughness(v);
+      this.dbgObjVal.textContent = `${v.toFixed(2).replace(/\.00$/, '.0')}×`;
+    });
+    this.dbgPerkSlider.addEventListener('input', () => {
+      const v = Number(this.dbgPerkSlider.value);
+      this.engine.setPerkGainMult(v);
+      this.dbgPerkVal.textContent = `${v.toFixed(1)}×`;
+    });
+    this.dbgSpeedSlider.addEventListener('input', () => {
+      const v = Number(this.dbgSpeedSlider.value);
+      this.engine.setMoveSpeed(v);
+      this.dbgSpeedVal.textContent = `${v}`;
+    });
+
+    this.dbgGodCheck.addEventListener('change', () => {
+      this.engine.setGodMode(this.dbgGodCheck.checked);
+    });
+    this.dbgOverlayCheck.addEventListener('change', () => {
+      this.engine.setDebugOverlay(this.dbgOverlayCheck.checked);
+    });
+    this.dbgPauseCheck.addEventListener('change', () => {
+      this.debugPaused = this.dbgPauseCheck.checked;
+      this.syncPauseState();
+    });
+
+    this.root.querySelector('#dbg-heal')!.addEventListener('click', () => {
+      this.engine.debugFullHeal();
+      this.update(this.engine.getHudSnapshot());
+    });
+    this.root.querySelector('#dbg-slots')!.addEventListener('click', () => {
+      this.engine.debugUnlockAllSlots();
+      this.lastDockSignature = '';
+      this.update(this.engine.getHudSnapshot());
+    });
+    this.root.querySelector('#dbg-gear')!.addEventListener('click', () => {
+      this.engine.debugGrantAllGear();
+      this.lastDockSignature = '';
+      this.update(this.engine.getHudSnapshot());
+    });
+    this.root.querySelector('#dbg-respawn')!.addEventListener('click', () => {
+      this.engine.debugRespawnAll();
+    });
+
+    this.debugDrawer.querySelectorAll<HTMLButtonElement>('[data-add-perk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const perk = btn.dataset.addPerk as 'life' | 'power' | 'regen' | 'armor';
+        const amt = Number(btn.dataset.addAmt);
+        this.engine.debugGrantStat(perk, amt);
+        this.update(this.engine.getHudSnapshot());
+      });
+    });
+
+    this.debugDrawer.querySelectorAll<HTMLButtonElement>('[data-tp-x]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const x = Number(btn.dataset.tpX);
+        const y = Number(btn.dataset.tpY);
+        const label = btn.dataset.tpLabel;
+        this.engine.debugTeleport(x, y, label);
+        this.update(this.engine.getHudSnapshot());
+      });
+    });
+
     this.resetBtn.addEventListener('click', () => {
       const now = performance.now();
       if (now < this.resetConfirmUntil) {
         this.resetConfirmUntil = 0;
         this.resetBtn.textContent = 'Reset';
         this.engine.resetSave();
+        this.syncDebuggerInputs();
         this.lastDockSignature = '';
+        this.lastSectorSig = '';
         this.update(this.engine.getHudSnapshot());
         if (this.bagOpen) this.renderBag();
       } else {
@@ -242,6 +440,36 @@ export class HudController {
     });
   }
 
+  private syncPauseState(): void {
+    this.engine.paused = this.bagOpen || this.helpOpen || this.debugPaused;
+  }
+
+  private syncDebuggerInputs(): void {
+    const d = this.engine.debug;
+    this.dbgDiffSlider.value = `${d.difficultyMult}`;
+    this.dbgDiffVal.textContent = `${d.difficultyMult.toFixed(1)}×`;
+    this.dbgObjSlider.value = `${d.objectToughnessMult}`;
+    this.dbgObjVal.textContent = `${d.objectToughnessMult.toFixed(2).replace(/\.00$/, '.0')}×`;
+    this.dbgPerkSlider.value = `${d.perkGainMult}`;
+    this.dbgPerkVal.textContent = `${d.perkGainMult.toFixed(1)}×`;
+    this.dbgSpeedSlider.value = `${d.moveSpeed}`;
+    this.dbgSpeedVal.textContent = `${d.moveSpeed}`;
+    this.dbgGodCheck.checked = d.godMode;
+    this.dbgOverlayCheck.checked = d.showDebugOverlay;
+    this.dbgPauseCheck.checked = this.debugPaused;
+  }
+
+  public toggleDebug(): void {
+    this.setDebugOpen(!this.debugOpen);
+  }
+
+  public setDebugOpen(open: boolean): void {
+    this.debugOpen = open;
+    this.debugDrawer.classList.toggle('hidden', !open);
+    this.debugBtn.classList.toggle('active-tool', open);
+    if (open) this.syncDebuggerInputs();
+  }
+
   public toggleBag(): void {
     if (this.helpOpen) {
       this.setHelpOpen(false);
@@ -252,7 +480,7 @@ export class HudController {
 
   public setBagOpen(open: boolean): void {
     this.bagOpen = open;
-    this.engine.paused = open || this.helpOpen;
+    this.syncPauseState();
     this.bagModal.classList.toggle('hidden', !open);
     if (open) {
       this.engine.markAllGearSeen();
@@ -269,7 +497,7 @@ export class HudController {
       this.bagOpen = false;
       this.bagModal.classList.add('hidden');
     }
-    this.engine.paused = open || this.bagOpen;
+    this.syncPauseState();
     this.helpModal.classList.toggle('hidden', !open);
   }
 
@@ -282,11 +510,16 @@ export class HudController {
 
     this.regenBadge.textContent = snap.inSanctuary
       ? `+${Math.round(snap.regenPerSec)}/s · ${snap.sanctuaryName}`
-      : `+${snap.regenPerSec.toFixed(1)}/s`;
+      : `+${snap.regenPerSec.toFixed(1)}/s REG`;
     this.regenBadge.classList.toggle('active', snap.inSanctuary);
 
     this.powerText.textContent = `${snap.power}`;
+    this.armorText.textContent = `${snap.armor} (${snap.armorReductionPct}%)`;
     this.statsSubText.textContent = `${snap.objectsBroken} broken · ${snap.kills} slain`;
+
+    if (this.debugOpen) {
+      this.debugTelemetryEl.textContent = `${snap.fps} FPS · (${snap.playerX}, ${snap.playerY}) · ${snap.sectorId}`;
+    }
 
     const sectorSig = `${snap.sectorName}|${snap.sectorWeakness ?? ''}|${snap.sectorBuffLabel ?? ''}`;
     if (sectorSig !== this.lastSectorSig) {
@@ -357,7 +590,6 @@ export class HudController {
       this.bagUnreadBadge.classList.add('hidden');
     }
 
-    // Rebuild dock slots only when loadout/unlock changes; update cooldown fills every tick
     const sig = `${snap.unlockedSlots}|${snap.equippedWeaponUids.join(',')}|${snap.equippedArmorUid}`;
     if (sig !== this.lastDockSignature) {
       this.lastDockSignature = sig;
@@ -412,7 +644,6 @@ export class HudController {
       });
     });
 
-    // Equipped armor button
     const armorOwned = snap.equippedArmorUid
       ? snap.armors.find((a) => a.uid === snap.equippedArmorUid)
       : null;
@@ -587,9 +818,10 @@ export class HudController {
           <div class="gear-tagline">${def.tagline}</div>
           <div class="gear-desc">${def.description}</div>
           <div class="gear-stats">
-            <span>+${def.bonusHp} Max HP</span>
+            <span>+${def.bonusHp} Life</span>
             <span>+${def.bonusPower} Power</span>
-            <span>+${def.bonusRegenPct}%/s Regen</span>
+            <span>+${def.bonusArmor} Armor</span>
+            <span>+${def.bonusRegenPct}%/s Reg</span>
           </div>
           ${resistStr || boostStr ? `<div class="gear-affixes">${[resistStr, boostStr].filter(Boolean).join(' · ')}</div>` : ''}
           <div class="gear-action">${isEquipped ? 'Currently Wearing' : 'Equip Armor'}</div>

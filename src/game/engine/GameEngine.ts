@@ -1,17 +1,22 @@
-import { ELEMENTS, getElementDamageMultiplier } from '../data/elements';
+import { ELEMENTS, getElementDamageMultiplier, PERK_META } from '../data/elements';
 import { ARMORS, WEAPONS } from '../data/gear';
 import {
   BOSS_SPAWNS,
   BREAKABLES,
   ENEMIES,
   generateWorldProps,
+  generateWorldWalls,
   getSectorAt,
+  isNearWall,
+  RING_RADII,
   SANCTUARIES,
   WORLD_RADIUS,
+  type WorldWallsData,
 } from '../data/world';
 import type {
   ArmorDefinition,
   BreakableEntity,
+  DebugConfig,
   ElementType,
   EnemyEntity,
   FloatingText,
@@ -22,6 +27,7 @@ import type {
   OwnedArmor,
   OwnedWeapon,
   Particle,
+  PerkType,
   PlayerState,
   Projectile,
   RingEffect,
@@ -32,7 +38,7 @@ import type {
 } from '../types';
 import { AudioManager } from './AudioManager';
 
-const SAVE_KEY = 'arcane_ascension_save_v1';
+const SAVE_KEY = 'arcane_ascension_save_v2';
 const MAX_COPIES_PER_WEAPON = 3;
 
 function createSeededRandom(seed: number): () => number {
@@ -51,6 +57,7 @@ function makeUid(prefix: string): string {
 
 export class GameEngine {
   public player: PlayerState;
+  public walls: WorldWallsData;
   public props: WorldProp[] = [];
   public breakables: BreakableEntity[] = [];
   public enemies: EnemyEntity[] = [];
@@ -63,11 +70,21 @@ export class GameEngine {
   public floatingWeapons: FloatingWeaponRuntime[] = [];
   public toasts: ToastNotification[] = [];
 
+  public debug: DebugConfig = {
+    difficultyMult: 1.0,
+    objectToughnessMult: 1.0,
+    perkGainMult: 1.0,
+    godMode: false,
+    showDebugOverlay: false,
+    moveSpeed: 235,
+  };
+
   public time = 0;
   public cameraX = 0;
   public cameraY = 0;
   public screenShake = 0;
   public paused = false;
+  public fps = 60;
 
   // Input state
   public inputX = 0;
@@ -87,8 +104,10 @@ export class GameEngine {
     this.player = this.createInitialPlayer();
     this.loadSave();
     this.initFloatingWeapons();
-    this.props = generateWorldProps();
+    this.walls = generateWorldWalls();
+    this.props = generateWorldProps(this.walls);
     this.populateWorld();
+    this.applyDifficultyScaling();
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
   }
@@ -111,7 +130,7 @@ export class GameEngine {
 
     return {
       x: 0,
-      y: 42,
+      y: 44,
       vx: 0,
       vy: 0,
       facing: 0,
@@ -119,7 +138,9 @@ export class GameEngine {
       hp: 120,
       baseMaxHp: 100,
       basePower: 10,
-      moveSpeed: 220,
+      baseRegen: 0,
+      baseArmor: 0,
+      moveSpeed: 235,
       unlockedSlots: 1,
       equippedWeaponUids: [starterWeapon.uid, null, null, null],
       equippedArmorUid: starterArmor.uid,
@@ -172,14 +193,25 @@ export class GameEngine {
     return this.player.basePower + (armor?.bonusPower ?? 0);
   }
 
+  public getTotalArmor(): number {
+    const armor = this.getEquippedArmorDef();
+    return this.player.baseArmor + (armor?.bonusArmor ?? 0);
+  }
+
+  public getArmorDamageReduction(): number {
+    const arm = Math.max(0, this.getTotalArmor());
+    // Smooth diminishing returns: 30 arm = 25% DR, 90 arm = 50% DR, 180 arm = 67% DR
+    return arm / (arm + 90);
+  }
+
   public getRegenPerSec(): number {
     const maxHp = this.getMaxHp();
     const armor = this.getEquippedArmorDef();
     if (this.player.inSanctuary) {
-      return maxHp * 0.24 + 12;
+      return maxHp * 0.24 + 12 + this.player.baseRegen * 2;
     }
-    const pct = 0.014 + (armor?.bonusRegenPct ?? 0) / 100;
-    return maxHp * pct;
+    const pct = 0.012 + (armor?.bonusRegenPct ?? 0) / 100;
+    return maxHp * pct + this.player.baseRegen;
   }
 
   private isInsideAnySanctuary(x: number, y: number, pad = 0): boolean {
@@ -189,7 +221,7 @@ export class GameEngine {
     return false;
   }
 
-  private isNearBossArena(x: number, y: number, pad = 195): boolean {
+  private isNearBossArena(x: number, y: number, pad = 200): boolean {
     for (const b of BOSS_SPAWNS) {
       if (Math.hypot(x - b.x, y - b.y) < pad) return true;
     }
@@ -209,55 +241,27 @@ export class GameEngine {
     this.enemies = [];
     const rand = createSeededRandom(42077);
 
-    // Ring of beginner neutral crystals right outside Sanctuary Heart
-    const starterRingCount = 14;
+    // Beginner ring of all 4 perk objects right outside Sanctuary Heart so players can immediately pick their stats!
+    const starterPool = ['arcane_crystal', 'vitality_monolith', 'regen_urn', 'ward_stone'];
+    const starterRingCount = 16;
     for (let i = 0; i < starterRingCount; i++) {
-      const angle = (Math.PI * 2 * i) / starterRingCount + (rand() - 0.5) * 0.14;
-      const dist = 280 + rand() * 135;
+      const angle = (Math.PI * 2 * i) / starterRingCount + (rand() - 0.5) * 0.1;
+      const dist = 325 + rand() * 145;
       const x = Math.cos(angle) * dist;
       const y = Math.sin(angle) * dist;
-      if (this.isNearSolidProp(x, y, 24)) continue;
-      const tplId = i % 3 === 0 ? 'vitality_monolith' : 'arcane_crystal';
+      if (this.isNearSolidProp(x, y, 24) || isNearWall(x, y, 42, this.walls)) continue;
+      const tplId = starterPool[i % starterPool.length];
       this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
     }
 
-    // Breakables across Ring 1 (neutral), Ring 2 (3 sectors), Ring 3 (4 sectors)
+    // Breakables across expanded Ring 1 (neutral), Ring 2 (3 walled lands), Ring 3 (4 walled lands)
     const ringBreakableCounts: Array<{ minR: number; maxR: number; count: number }> = [
-      { minR: 420, maxR: 940, count: 34 },
-      { minR: 1020, maxR: 1810, count: 52 },
-      { minR: 1910, maxR: WORLD_RADIUS - 130, count: 60 },
+      { minR: 480, maxR: RING_RADII[1] - 75, count: 44 },
+      { minR: RING_RADII[1] + 75, maxR: RING_RADII[2] - 75, count: 72 },
+      { minR: RING_RADII[2] + 85, maxR: WORLD_RADIUS - 140, count: 88 },
     ];
 
     for (const band of ringBreakableCounts) {
-      let placed = 0;
-      let attempts = 0;
-      while (placed < band.count && attempts < band.count * 10) {
-        attempts += 1;
-        const angle = rand() * Math.PI * 2;
-        const dist = band.minR + rand() * (band.maxR - band.minR);
-        const x = Math.cos(angle) * dist;
-        const y = Math.sin(angle) * dist;
-        if (this.isInsideAnySanctuary(x, y, 45)) continue;
-        if (this.isNearBossArena(x, y, 160)) continue;
-        if (this.isNearSolidProp(x, y, 28)) continue;
-        if (this.breakables.some((b) => Math.hypot(b.x - x, b.y - y) < 64)) continue;
-
-        const sector = getSectorAt(x, y);
-        const pool = this.getBreakablePoolForSector(sector.id);
-        const tplId = pool[Math.floor(rand() * pool.length)];
-        this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
-        placed += 1;
-      }
-    }
-
-    // Enemies across Ring 1 (neutral), Ring 2 (3 progressive sectors), Ring 3 (4 progressive sectors)
-    const ringEnemyCounts: Array<{ minR: number; maxR: number; count: number }> = [
-      { minR: 460, maxR: 935, count: 16 },
-      { minR: 1050, maxR: 1800, count: 28 },
-      { minR: 1930, maxR: WORLD_RADIUS - 150, count: 36 },
-    ];
-
-    for (const band of ringEnemyCounts) {
       let placed = 0;
       let attempts = 0;
       while (placed < band.count && attempts < band.count * 12) {
@@ -266,10 +270,41 @@ export class GameEngine {
         const dist = band.minR + rand() * (band.maxR - band.minR);
         const x = Math.cos(angle) * dist;
         const y = Math.sin(angle) * dist;
-        if (this.isInsideAnySanctuary(x, y, 105)) continue;
-        if (this.isNearBossArena(x, y, 210)) continue;
+        if (this.isInsideAnySanctuary(x, y, 48)) continue;
+        if (this.isNearBossArena(x, y, 165)) continue;
+        if (this.isNearSolidProp(x, y, 30)) continue;
+        if (isNearWall(x, y, 48, this.walls)) continue;
+        if (this.breakables.some((b) => Math.hypot(b.x - x, b.y - y) < 70)) continue;
+
+        const sector = getSectorAt(x, y);
+        const pool = this.getBreakablePoolForSector(sector.id);
+        const tplId = pool[placed % pool.length];
+        this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
+        placed += 1;
+      }
+    }
+
+    // Enemies across Ring 1, Ring 2, Ring 3
+    const ringEnemyCounts: Array<{ minR: number; maxR: number; count: number }> = [
+      { minR: 520, maxR: RING_RADII[1] - 90, count: 20 },
+      { minR: RING_RADII[1] + 95, maxR: RING_RADII[2] - 95, count: 38 },
+      { minR: RING_RADII[2] + 110, maxR: WORLD_RADIUS - 165, count: 52 },
+    ];
+
+    for (const band of ringEnemyCounts) {
+      let placed = 0;
+      let attempts = 0;
+      while (placed < band.count && attempts < band.count * 14) {
+        attempts += 1;
+        const angle = rand() * Math.PI * 2;
+        const dist = band.minR + rand() * (band.maxR - band.minR);
+        const x = Math.cos(angle) * dist;
+        const y = Math.sin(angle) * dist;
+        if (this.isInsideAnySanctuary(x, y, 110)) continue;
+        if (this.isNearBossArena(x, y, 220)) continue;
         if (this.isNearSolidProp(x, y, 36)) continue;
-        if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 120)) continue;
+        if (isNearWall(x, y, 56, this.walls)) continue;
+        if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 130)) continue;
 
         const sector = getSectorAt(x, y);
         const pool = this.getEnemyPoolForSector(sector.id);
@@ -279,38 +314,39 @@ export class GameEngine {
       }
     }
 
-    // Spawn Bosses at iconic sector arenas
+    // Spawn Bosses
     for (const bossCfg of BOSS_SPAWNS) {
       this.spawnEnemy(bossCfg.templateId, bossCfg.x, bossCfg.y);
     }
   }
 
   private getBreakablePoolForSector(sectorId: string): string[] {
+    // Every land offers all 4 perks (Power, Life, Regen, Armor) with biome weighting
     switch (sectorId) {
       case 'ring1_meadow':
-        return ['arcane_crystal', 'vitality_monolith', 'runic_urn'];
+        return ['arcane_crystal', 'vitality_monolith', 'regen_urn', 'ward_stone'];
       case 'ring2_stormglass':
-        return ['storm_quartz', 'aether_obelisk'];
+        return ['storm_quartz', 'aether_obelisk', 'cryo_pillar', 'ashen_urn'];
       case 'ring2_frostveil':
-        return ['cryo_pillar', 'aether_obelisk'];
+        return ['cryo_pillar', 'ashen_urn', 'storm_quartz', 'aether_obelisk'];
       case 'ring2_ashen':
-        return ['ashen_urn', 'cryo_pillar'];
+        return ['ashen_urn', 'storm_quartz', 'aether_obelisk', 'cryo_pillar'];
       case 'ring3_tempest':
-        return ['tempest_crystal'];
+        return ['tempest_crystal', 'magma_relic', 'glacier_heart', 'solar_core'];
       case 'ring3_permafrost':
-        return ['glacier_heart'];
+        return ['glacier_heart', 'solar_core', 'tempest_crystal', 'magma_relic'];
       case 'ring3_cinder':
-        return ['magma_relic'];
+        return ['magma_relic', 'solar_core', 'tempest_crystal', 'glacier_heart'];
       case 'ring3_obsidian':
       default:
-        return ['magma_relic', 'solar_core'];
+        return ['solar_core', 'magma_relic', 'tempest_crystal', 'glacier_heart'];
     }
   }
 
   private getEnemyPoolForSector(sectorId: string): string[] {
     switch (sectorId) {
       case 'ring1_meadow':
-        return ['glimmer_wisp', 'glimmer_wisp', 'stone_sentinel'];
+        return ['glimmer_wisp', 'stone_sentinel'];
       case 'ring2_stormglass':
         return ['arc_stalker', 'voltaic_golem'];
       case 'ring2_frostveil':
@@ -333,23 +369,30 @@ export class GameEngine {
     const tpl = BREAKABLES[templateId];
     if (!tpl) return;
     const sector = getSectorAt(x, y);
-    // Inner Ring 1 has NO weaknesses or armor! Outer rings inherit sector rules.
     const weakness = sector.ring >= 2 ? tpl.weakness ?? sector.weakness : undefined;
     const elementArmor = sector.ring >= 2 ? tpl.elementArmor ?? sector.elementArmor : undefined;
+
+    const scaledMaxHp = Math.max(
+      1,
+      Math.round(tpl.maxHp * this.debug.difficultyMult * this.debug.objectToughnessMult),
+    );
 
     this.breakables.push({
       id: makeUid('brk'),
       templateId,
       x,
       y,
-      hp: tpl.maxHp,
-      maxHp: tpl.maxHp,
+      hp: scaledMaxHp,
+      baseMaxHp: tpl.maxHp,
+      maxHp: scaledMaxHp,
       radius: tpl.radius,
       rotation,
       hitFlash: 0,
       respawnTimer: 0,
       spawnAnchorX: x,
       spawnAnchorY: y,
+      perkType: tpl.perkType,
+      perkAmount: tpl.perkAmount,
       weakness,
       elementArmor,
     });
@@ -360,10 +403,9 @@ export class GameEngine {
     if (!tpl) return;
     const sector = getSectorAt(x, y);
 
-    // Apply sector buff & matchup rules ONLY for Ring 2+ non-boss enemies (bosses define explicit matchups)
     const buff = !tpl.isBoss && sector.ring >= 2 ? sector.buff : undefined;
-    const maxHp = Math.round(tpl.maxHp * (buff?.hpMult ?? 1));
-    const damage = Math.round(tpl.damage * (buff?.damageMult ?? 1));
+    const baseMaxHp = Math.round(tpl.maxHp * (buff?.hpMult ?? 1));
+    const baseDamage = Math.round(tpl.damage * (buff?.damageMult ?? 1));
     const moveSpeed = tpl.moveSpeed * (buff?.speedMult ?? 1);
     const attackCooldown = tpl.attackCooldown / (buff?.attackRateMult ?? 1);
 
@@ -378,6 +420,9 @@ export class GameEngine {
         ? tpl.elementArmor ?? sector.elementArmor
         : undefined;
 
+    const scaledHp = Math.max(1, Math.round(baseMaxHp * this.debug.difficultyMult));
+    const scaledDmg = Math.max(1, Math.round(baseDamage * this.debug.difficultyMult));
+
     this.enemies.push({
       id: makeUid('enm'),
       templateId,
@@ -388,12 +433,16 @@ export class GameEngine {
       spawnY: y,
       vx: 0,
       vy: 0,
-      hp: maxHp,
-      maxHp,
-      damage,
+      hp: scaledHp,
+      baseMaxHp,
+      maxHp: scaledHp,
+      baseDamage,
+      damage: scaledDmg,
       moveSpeed,
       attackCooldown,
       radius: tpl.radius,
+      perkType: tpl.perkType,
+      perkAmount: tpl.perkAmount,
       weakness,
       elementArmor,
       buffLabel: buff?.label,
@@ -417,7 +466,149 @@ export class GameEngine {
     });
   }
 
+  // === Real-time Difficulty & Debugger Scaling ===
+  public applyDifficultyScaling(): void {
+    const diff = this.debug.difficultyMult;
+    const objMult = this.debug.objectToughnessMult;
+
+    for (const brk of this.breakables) {
+      const ratio = brk.maxHp > 0 ? brk.hp / brk.maxHp : 1;
+      brk.maxHp = Math.max(1, Math.round(brk.baseMaxHp * diff * objMult));
+      if (brk.respawnTimer <= 0) {
+        brk.hp = Math.max(1, Math.min(brk.maxHp, Math.round(brk.maxHp * ratio)));
+      }
+    }
+
+    for (const enemy of this.enemies) {
+      const ratio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
+      enemy.maxHp = Math.max(1, Math.round(enemy.baseMaxHp * diff));
+      enemy.damage = Math.max(1, Math.round(enemy.baseDamage * diff));
+      if (!enemy.dead) {
+        enemy.hp = Math.max(1, Math.min(enemy.maxHp, Math.round(enemy.maxHp * ratio)));
+      }
+    }
+  }
+
+  public setDifficulty(mult: number): void {
+    this.debug.difficultyMult = Math.max(0.2, Math.min(5, Math.round(mult * 20) / 20));
+    this.applyDifficultyScaling();
+    this.saveGame();
+  }
+
+  public setObjectToughness(mult: number): void {
+    this.debug.objectToughnessMult = Math.max(0.2, Math.min(6, Math.round(mult * 20) / 20));
+    this.applyDifficultyScaling();
+    this.saveGame();
+  }
+
+  public setPerkGainMult(mult: number): void {
+    this.debug.perkGainMult = Math.max(0.25, Math.min(10, Math.round(mult * 4) / 4));
+    this.saveGame();
+  }
+
+  public setMoveSpeed(speed: number): void {
+    this.debug.moveSpeed = Math.max(140, Math.min(550, Math.round(speed)));
+    this.player.moveSpeed = this.debug.moveSpeed;
+  }
+
+  public setGodMode(enabled: boolean): void {
+    this.debug.godMode = enabled;
+    if (enabled) this.player.hp = this.getMaxHp();
+  }
+
+  public setDebugOverlay(enabled: boolean): void {
+    this.debug.showDebugOverlay = enabled;
+  }
+
+  public debugGrantStat(perkType: PerkType, amount: number): void {
+    this.grantSinglePerk(perkType, amount, this.player.x, this.player.y - 16, 1.15, true);
+    this.saveGame();
+  }
+
+  public debugFullHeal(): void {
+    this.player.hp = this.getMaxHp();
+    this.spawnFloatingText(this.player.x, this.player.y - 24, 'FULL HEAL', '#34d399', 1.1, true);
+  }
+
+  public debugUnlockAllSlots(): void {
+    this.player.unlockedSlots = 4;
+    this.pushToast('Debug: All 4 Slots Unlocked', 'Equip any weapon combination in your Bag (B).', '#38bdf8');
+    this.saveGame();
+  }
+
+  public debugGrantAllGear(): void {
+    let addedWeapons = 0;
+    let addedArmors = 0;
+    for (const defId of Object.keys(WEAPONS)) {
+      if (!this.player.weapons.some((w) => w.defId === defId)) {
+        this.player.weapons.push({
+          uid: makeUid('wpn'),
+          defId,
+          acquiredAt: Date.now(),
+          isNew: true,
+        });
+        addedWeapons += 1;
+      }
+    }
+    for (const defId of Object.keys(ARMORS)) {
+      if (!this.player.armors.some((a) => a.defId === defId)) {
+        this.player.armors.push({
+          uid: makeUid('arm'),
+          defId,
+          acquiredAt: Date.now(),
+          isNew: true,
+        });
+        addedArmors += 1;
+      }
+    }
+    this.audio.playBossUnlock();
+    this.pushToast(
+      'Debug: Full Arsenal Granted',
+      `Added ${addedWeapons} weapons & ${addedArmors} armors to your Bag (B).`,
+      '#f59e0b',
+    );
+    this.saveGame();
+  }
+
+  public debugTeleport(x: number, y: number, label?: string): void {
+    this.player.x = x;
+    this.player.y = y;
+    this.resolveWallCollision(this.player);
+    this.resolveSolidPropCollision(this.player);
+    this.cameraX = this.player.x;
+    this.cameraY = this.player.y;
+    for (const e of this.enemies) {
+      e.aggro = false;
+      e.telegraph = undefined;
+    }
+    this.projectiles = [];
+    if (label) {
+      this.pushToast(`Warped to ${label}`, `(${Math.round(this.player.x)}, ${Math.round(this.player.y)})`, '#38bdf8');
+    }
+  }
+
+  public debugRespawnAll(): void {
+    for (const brk of this.breakables) {
+      brk.respawnTimer = 0;
+      brk.hp = brk.maxHp;
+    }
+    for (const enemy of this.enemies) {
+      enemy.dead = false;
+      enemy.respawnTimer = 0;
+      enemy.hp = enemy.maxHp;
+      enemy.x = enemy.spawnX;
+      enemy.y = enemy.spawnY;
+      enemy.aggro = false;
+      enemy.telegraph = undefined;
+    }
+    this.pushToast('World Respawned', 'All bosses, enemies, and objects have refreshed.', '#34d399');
+  }
+
   public update(rawDt: number): void {
+    if (rawDt > 0.001) {
+      const instFps = Math.min(144, 1 / rawDt);
+      this.fps = this.fps * 0.9 + instFps * 0.1;
+    }
     if (this.paused) return;
     const dt = Math.min(rawDt, 0.05);
     this.time += dt;
@@ -457,8 +648,97 @@ export class GameEngine {
     }
   }
 
+  private resolveWallCollision(entity: { x: number; y: number; radius: number }): void {
+    // 1. Circular Arc Walls + rounded gateway endcaps
+    for (const wall of this.walls.arcWalls) {
+      const halfThick = wall.thickness / 2;
+      const r = Math.hypot(entity.x, entity.y);
+      const minDist = halfThick + entity.radius;
+
+      if (Math.abs(r - wall.radius) < minDist + 24) {
+        let ang = Math.atan2(entity.y, entity.x);
+        if (ang < 0) ang += Math.PI * 2;
+        let testAng = ang;
+        if (testAng < wall.startAngle) testAng += Math.PI * 2;
+
+        if (testAng >= wall.startAngle && testAng <= wall.endAngle) {
+          if (Math.abs(r - wall.radius) < minDist && r > 0.001) {
+            const targetR = r >= wall.radius ? wall.radius + minDist : wall.radius - minDist;
+            entity.x = (entity.x / r) * targetR;
+            entity.y = (entity.y / r) * targetR;
+          }
+        } else {
+          // Smooth rounded gateway endpoint caps so player slides effortlessly into doors
+          const cap1x = Math.cos(wall.startAngle) * wall.radius;
+          const cap1y = Math.sin(wall.startAngle) * wall.radius;
+          const d1 = Math.hypot(entity.x - cap1x, entity.y - cap1y);
+          if (d1 > 0.001 && d1 < minDist) {
+            const push = minDist - d1;
+            entity.x += ((entity.x - cap1x) / d1) * push;
+            entity.y += ((entity.y - cap1y) / d1) * push;
+          }
+
+          const cap2x = Math.cos(wall.endAngle) * wall.radius;
+          const cap2y = Math.sin(wall.endAngle) * wall.radius;
+          const d2 = Math.hypot(entity.x - cap2x, entity.y - cap2y);
+          if (d2 > 0.001 && d2 < minDist) {
+            const push = minDist - d2;
+            entity.x += ((entity.x - cap2x) / d2) * push;
+            entity.y += ((entity.y - cap2y) / d2) * push;
+          }
+        }
+      }
+    }
+
+    // 2. Radial Straight Wall Segments (capsule collision)
+    for (const rw of this.walls.radialWalls) {
+      const vx = rw.x2 - rw.x1;
+      const vy = rw.y2 - rw.y1;
+      const lenSq = vx * vx + vy * vy || 1;
+      const t = Math.max(0, Math.min(1, ((entity.x - rw.x1) * vx + (entity.y - rw.y1) * vy) / lenSq));
+      const px = rw.x1 + vx * t;
+      const py = rw.y1 + vy * t;
+      const dx = entity.x - px;
+      const dy = entity.y - py;
+      const d = Math.hypot(dx, dy);
+      const minDist = rw.thickness / 2 + entity.radius;
+      if (d > 0.001 && d < minDist) {
+        const push = minDist - d;
+        entity.x += (dx / d) * push;
+        entity.y += (dy / d) * push;
+      }
+    }
+  }
+
+  private hitsAnyWall(x: number, y: number, radius: number): boolean {
+    const r = Math.hypot(x, y);
+    let ang = Math.atan2(y, x);
+    if (ang < 0) ang += Math.PI * 2;
+
+    for (const wall of this.walls.arcWalls) {
+      const minDist = wall.thickness / 2 + radius;
+      if (Math.abs(r - wall.radius) < minDist) {
+        let testAng = ang;
+        if (testAng < wall.startAngle) testAng += Math.PI * 2;
+        if (testAng >= wall.startAngle && testAng <= wall.endAngle) return true;
+      }
+    }
+
+    for (const rw of this.walls.radialWalls) {
+      const vx = rw.x2 - rw.x1;
+      const vy = rw.y2 - rw.y1;
+      const lenSq = vx * vx + vy * vy || 1;
+      const t = Math.max(0, Math.min(1, ((x - rw.x1) * vx + (y - rw.y1) * vy) / lenSq));
+      const px = rw.x1 + vx * t;
+      const py = rw.y1 + vy * t;
+      if (Math.hypot(x - px, y - py) < rw.thickness / 2 + radius) return true;
+    }
+    return false;
+  }
+
   private updatePlayer(dt: number): void {
     const p = this.player;
+    p.moveSpeed = this.debug.moveSpeed;
     const len = Math.hypot(this.inputX, this.inputY);
     const nx = len > 0.01 ? this.inputX / Math.max(1, len) : 0;
     const ny = len > 0.01 ? this.inputY / Math.max(1, len) : 0;
@@ -472,16 +752,14 @@ export class GameEngine {
       p.facing = Math.atan2(ny, nx);
     }
 
-    // Clamp to world boundary
     const distFromCenter = Math.hypot(p.x, p.y);
-    const maxDist = WORLD_RADIUS - p.radius - 14;
+    const maxDist = WORLD_RADIUS - p.radius - 18;
     if (distFromCenter > maxDist) {
       const scale = maxDist / distFromCenter;
       p.x *= scale;
       p.y *= scale;
     }
 
-    // Smooth collision with breakables and solid environmental props
     for (const brk of this.breakables) {
       if (brk.respawnTimer > 0) continue;
       const dx = p.x - brk.x;
@@ -495,8 +773,8 @@ export class GameEngine {
       }
     }
     this.resolveSolidPropCollision(p);
+    this.resolveWallCollision(p);
 
-    // Check Sanctuary status
     let inside: string | null = null;
     for (const s of SANCTUARIES) {
       if (Math.hypot(p.x - s.x, p.y - s.y) <= s.radius) {
@@ -507,7 +785,6 @@ export class GameEngine {
     p.inSanctuary = inside !== null;
     p.sanctuaryName = inside;
 
-    // HP Regeneration
     const maxHp = this.getMaxHp();
     if (p.hp < maxHp) {
       const regen = this.getRegenPerSec() * dt;
@@ -572,6 +849,15 @@ export class GameEngine {
     }
   }
 
+  private hasLineOfSight(x1: number, y1: number, x2: number, y2: number): boolean {
+    const steps = 6;
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (this.hitsAnyWall(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 2)) return false;
+    }
+    return true;
+  }
+
   private findBestTargetForWeapon(
     def: WeaponDefinition,
   ): { kind: 'enemy'; entity: EnemyEntity } | { kind: 'breakable'; entity: BreakableEntity } | null {
@@ -583,6 +869,7 @@ export class GameEngine {
       if (enemy.dead) continue;
       const dist = Math.hypot(enemy.x - p.x, enemy.y - p.y) - enemy.radius;
       if (dist > def.range) continue;
+      if (!this.hasLineOfSight(p.x, p.y, enemy.x, enemy.y)) continue;
 
       let score = dist;
       if (enemy.weakness === def.element) score *= 0.7;
@@ -603,6 +890,7 @@ export class GameEngine {
       if (brk.respawnTimer > 0) continue;
       const dist = Math.hypot(brk.x - p.x, brk.y - p.y) - brk.radius;
       if (dist <= def.range && dist < bestBrkDist) {
+        if (!this.hasLineOfSight(p.x, p.y, brk.x, brk.y)) continue;
         bestBrkDist = dist;
         bestBrk = brk;
       }
@@ -801,14 +1089,14 @@ export class GameEngine {
     for (const enemy of this.enemies) {
       if (enemy.dead || excludeIds.has(enemy.id)) continue;
       const dist = Math.hypot(enemy.x - x, enemy.y - y);
-      if (dist <= range) {
+      if (dist <= range && this.hasLineOfSight(x, y, enemy.x, enemy.y)) {
         candidates.push({ kind: 'enemy', entity: enemy, dist });
       }
     }
     for (const brk of this.breakables) {
       if (brk.respawnTimer > 0 || excludeIds.has(brk.id)) continue;
       const dist = Math.hypot(brk.x - x, brk.y - y);
-      if (dist <= range) {
+      if (dist <= range && this.hasLineOfSight(x, y, brk.x, brk.y)) {
         candidates.push({ kind: 'breakable', entity: brk, dist: dist + 35 });
       }
     }
@@ -853,6 +1141,40 @@ export class GameEngine {
       life: 0,
       maxLife: 0.19,
     });
+  }
+
+  private grantSinglePerk(
+    perkType: PerkType,
+    rawAmount: number,
+    x: number,
+    y: number,
+    scale = 1.08,
+    ignoreMult = false,
+  ): void {
+    const amount = ignoreMult ? rawAmount : rawAmount * this.debug.perkGainMult;
+    const meta = PERK_META[perkType];
+    let text = '';
+
+    if (perkType === 'life') {
+      const gain = Math.max(1, Math.round(amount));
+      this.player.baseMaxHp += gain;
+      this.player.hp = Math.min(this.getMaxHp(), this.player.hp + gain);
+      text = `+${gain} LIFE`;
+    } else if (perkType === 'power') {
+      const gain = Math.round(amount * 10) / 10;
+      this.player.basePower += gain;
+      text = `+${Number.isInteger(gain) ? gain : gain.toFixed(1)} PWR`;
+    } else if (perkType === 'regen') {
+      const gain = Math.round(amount * 10) / 10;
+      this.player.baseRegen += gain;
+      text = `+${gain.toFixed(1)}/s REGEN`;
+    } else {
+      const gain = Math.round(amount * 10) / 10;
+      this.player.baseArmor += gain;
+      text = `+${Number.isInteger(gain) ? gain : gain.toFixed(1)} ARMOR`;
+    }
+
+    this.spawnFloatingText(x, y, text, meta.color, scale, true);
   }
 
   private updateBreakables(dt: number): void {
@@ -931,25 +1253,18 @@ export class GameEngine {
       this.player.objectsBroken += 1;
       this.audio.playBreak();
 
-      this.player.basePower += tpl.powerGain;
-      this.player.baseMaxHp += tpl.hpGain;
-      this.player.hp = Math.min(this.getMaxHp(), this.player.hp + tpl.hpGain);
-
-      const pwrStr = Number.isInteger(tpl.powerGain)
-        ? `+${tpl.powerGain} PWR`
-        : `+${tpl.powerGain.toFixed(1)} PWR`;
-      this.spawnFloatingText(brk.x, brk.y - 12, pwrStr, '#f5d0fe', 1.05, true);
-      this.spawnFloatingText(brk.x, brk.y + 8, `+${tpl.hpGain} HP`, '#6ee7b7', 1.0, true);
+      // Grant ONLY this object's single perk (Life, Power, Regen, or Armor)!
+      this.grantSinglePerk(brk.perkType, brk.perkAmount, brk.x, brk.y - 12, 1.12);
 
       this.rings.push({
         x: brk.x,
         y: brk.y,
         startRadius: brk.radius * 0.5,
         endRadius: brk.radius * 2.1,
-        color: tpl.primaryColor,
-        fillAlpha: 0.16,
+        color: PERK_META[brk.perkType].color,
+        fillAlpha: 0.18,
         life: 0,
-        maxLife: 0.32,
+        maxLife: 0.34,
         lineWidth: 2.2,
       });
 
@@ -961,7 +1276,7 @@ export class GameEngine {
           brk.y,
           Math.cos(a) * sp,
           Math.sin(a) * sp,
-          i % 2 === 0 ? tpl.primaryColor : tpl.accentColor,
+          i % 2 === 0 ? tpl.primaryColor : PERK_META[brk.perkType].color,
           4.2,
           0.5,
           'shard',
@@ -1090,7 +1405,11 @@ export class GameEngine {
 
       if (p.inSanctuary) {
         enemy.aggro = false;
-      } else if (!enemy.aggro && distToPlayer <= tpl.aggroRange) {
+      } else if (
+        !enemy.aggro &&
+        distToPlayer <= tpl.aggroRange &&
+        this.hasLineOfSight(enemy.x, enemy.y, p.x, p.y)
+      ) {
         enemy.aggro = true;
       } else if (enemy.aggro && (distFromHome > tpl.leashRange || distToPlayer > tpl.leashRange * 1.15)) {
         enemy.aggro = false;
@@ -1108,13 +1427,18 @@ export class GameEngine {
             enemy.x = nextX;
             enemy.y = nextY;
             this.resolveSolidPropCollision(enemy);
+            this.resolveWallCollision(enemy);
           } else {
             enemy.aggro = false;
           }
         }
 
         enemy.attackTimer -= dt * attackRateMult;
-        if (enemy.attackTimer <= 0 && distToPlayer <= tpl.attackRange + p.radius + 14) {
+        if (
+          enemy.attackTimer <= 0 &&
+          distToPlayer <= tpl.attackRange + p.radius + 14 &&
+          this.hasLineOfSight(enemy.x, enemy.y, p.x, p.y)
+        ) {
           enemy.attackTimer = enemy.attackCooldown;
           this.performEnemyAttack(enemy, tpl);
         }
@@ -1132,6 +1456,7 @@ export class GameEngine {
           enemy.x += Math.cos(homeAngle) * enemy.moveSpeed * 0.9 * dt;
           enemy.y += Math.sin(homeAngle) * enemy.moveSpeed * 0.9 * dt;
           this.resolveSolidPropCollision(enemy);
+          this.resolveWallCollision(enemy);
           enemy.facing = homeAngle;
         }
         if (enemy.hp < enemy.maxHp) {
@@ -1282,10 +1607,15 @@ export class GameEngine {
   private damagePlayer(rawDamage: number, element: ElementType): void {
     const p = this.player;
     if (p.inSanctuary) return;
+    if (this.debug.godMode) {
+      this.spawnFloatingText(p.x, p.y - p.radius - 10, 'GOD', '#fde047', 0.85, true);
+      return;
+    }
 
-    const armor = this.getEquippedArmorDef();
-    const resMult = armor?.resistElement === element ? 1 - (armor.resistAmount ?? 0) : 1;
-    const dmg = Math.max(1, Math.round(rawDamage * resMult));
+    const armorDef = this.getEquippedArmorDef();
+    const elemWardMult = armorDef?.resistElement === element ? 1 - (armorDef.resistAmount ?? 0) : 1;
+    const flatArmorMult = 1 - this.getArmorDamageReduction();
+    const dmg = Math.max(1, Math.round(rawDamage * elemWardMult * flatArmorMult));
 
     p.hp -= dmg;
     p.hitFlash = 1;
@@ -1294,15 +1624,15 @@ export class GameEngine {
     this.spawnFloatingText(
       p.x + (Math.random() - 0.5) * 16,
       p.y - p.radius - 10,
-      resMult < 1 ? `-${dmg} WARD` : `-${dmg}`,
-      resMult < 1 ? '#93c5fd' : '#fca5a5',
+      elemWardMult < 1 ? `-${dmg} WARD` : `-${dmg}`,
+      elemWardMult < 1 ? '#93c5fd' : '#fca5a5',
       0.95,
       true,
     );
 
     if (p.hp <= 0) {
       p.x = 0;
-      p.y = 42;
+      p.y = 44;
       p.hp = this.getMaxHp();
       p.inSanctuary = true;
       p.sanctuaryName = 'Sanctuary Heart';
@@ -1555,15 +1885,9 @@ export class GameEngine {
     enemy.respawnTimer = tpl.respawnTime;
 
     this.player.kills += 1;
-    this.player.basePower += tpl.powerGain;
-    this.player.baseMaxHp += tpl.hpGain;
-    this.player.hp = Math.min(this.getMaxHp(), this.player.hp + tpl.hpGain);
 
-    const pwrStr = Number.isInteger(tpl.powerGain)
-      ? `+${tpl.powerGain} PWR`
-      : `+${tpl.powerGain.toFixed(1)} PWR`;
-    this.spawnFloatingText(enemy.x, enemy.y - 16, pwrStr, '#f5d0fe', tpl.isBoss ? 1.3 : 1.05, true);
-    this.spawnFloatingText(enemy.x, enemy.y + 6, `+${tpl.hpGain} HP`, '#6ee7b7', tpl.isBoss ? 1.25 : 1.0, true);
+    // Grant ONLY this enemy's single perk (Life, Power, Regen, or Armor)!
+    this.grantSinglePerk(enemy.perkType, enemy.perkAmount, enemy.x, enemy.y - 12, tpl.isBoss ? 1.32 : 1.12);
 
     const elemMeta = ELEMENTS[tpl.element];
     this.rings.push({
@@ -1715,9 +2039,7 @@ export class GameEngine {
     const def = WEAPONS[defId];
     const existingCount = this.player.weapons.filter((w) => w.defId === defId).length;
     if (existingCount >= MAX_COPIES_PER_WEAPON) {
-      const bonus = def.tier * 5;
-      this.player.basePower += bonus;
-      this.spawnFloatingText(this.player.x, this.player.y - 26, `Essence +${bonus} PWR`, '#fde047', 1.05, true);
+      this.grantSinglePerk('power', def.tier * 5, this.player.x, this.player.y - 26, 1.05);
       return { absorbed: true, autoEquipped: false };
     }
 
@@ -1762,19 +2084,7 @@ export class GameEngine {
       if (!def) return;
       const alreadyHas = this.player.armors.some((a) => a.defId === drop.defId);
       if (alreadyHas) {
-        const hpBonus = def.tier * 18;
-        const pwrBonus = def.tier * 4;
-        this.player.baseMaxHp += hpBonus;
-        this.player.basePower += pwrBonus;
-        this.player.hp = Math.min(this.getMaxHp(), this.player.hp + hpBonus);
-        this.spawnFloatingText(
-          this.player.x,
-          this.player.y - 28,
-          `Reforged +${pwrBonus} PWR +${hpBonus} HP`,
-          '#a7f3d0',
-          1.0,
-          true,
-        );
+        this.grantSinglePerk('armor', def.tier * 3, this.player.x, this.player.y - 28, 1.02);
       } else {
         const owned: OwnedArmor = {
           uid: makeUid('arm'),
@@ -1807,6 +2117,17 @@ export class GameEngine {
 
       proj.x += proj.vx * dt;
       proj.y += proj.vy * dt;
+
+      // Projectiles stop on solid land walls!
+      if (this.hitsAnyWall(proj.x, proj.y, proj.radius * 0.7)) {
+        const elemMeta = ELEMENTS[proj.element];
+        for (let k = 0; k < 4; k++) {
+          const a = Math.random() * Math.PI * 2;
+          this.spawnParticle(proj.x, proj.y, Math.cos(a) * 60, Math.sin(a) * 60, elemMeta.glow, 3, 0.25, 'spark');
+        }
+        this.projectiles.splice(i, 1);
+        continue;
+      }
 
       if (Math.random() < dt * 28) {
         const elemMeta = ELEMENTS[proj.element];
@@ -2034,7 +2355,7 @@ export class GameEngine {
     const sector = getSectorAt(p.x, p.y);
 
     let nearestBoss: HudSnapshot['nearestBoss'] = null;
-    let nearestBossDist = 520;
+    let nearestBossDist = 560;
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
       const tpl = ENEMIES[enemy.templateId];
@@ -2061,9 +2382,12 @@ export class GameEngine {
       hp: Math.ceil(p.hp),
       maxHp: this.getMaxHp(),
       power: Math.round(this.getTotalPower() * 10) / 10,
+      armor: Math.round(this.getTotalArmor() * 10) / 10,
+      armorReductionPct: Math.round(this.getArmorDamageReduction() * 100),
       regenPerSec: Math.round(this.getRegenPerSec() * 10) / 10,
       inSanctuary: p.inSanctuary,
       sanctuaryName: p.sanctuaryName,
+      sectorId: sector.id,
       sectorRing: sector.ring,
       sectorName: sector.name,
       sectorSubtitle: sector.subtitle,
@@ -2084,6 +2408,10 @@ export class GameEngine {
       kills: p.kills,
       objectsBroken: p.objectsBroken,
       unreadGearCount,
+      playerX: Math.round(p.x),
+      playerY: Math.round(p.y),
+      fps: Math.round(this.fps),
+      debug: { ...this.debug },
       nearestBoss,
     };
   }
@@ -2091,9 +2419,11 @@ export class GameEngine {
   public saveGame(): void {
     const p = this.player;
     const data: SaveData = {
-      version: 1,
+      version: 2,
       baseMaxHp: p.baseMaxHp,
       basePower: p.basePower,
+      baseRegen: p.baseRegen,
+      baseArmor: p.baseArmor,
       unlockedSlots: p.unlockedSlots,
       equippedWeaponUids: p.equippedWeaponUids,
       equippedArmorUid: p.equippedArmorUid,
@@ -2102,6 +2432,9 @@ export class GameEngine {
       defeatedBossIds: p.defeatedBossIds,
       kills: p.kills,
       objectsBroken: p.objectsBroken,
+      difficultyMult: this.debug.difficultyMult,
+      objectToughnessMult: this.debug.objectToughnessMult,
+      perkGainMult: this.debug.perkGainMult,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -2115,11 +2448,13 @@ export class GameEngine {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return;
       const data = JSON.parse(raw) as SaveData;
-      if (data.version !== 1) return;
+      if (data.version !== 2) return;
 
       const p = this.player;
       p.baseMaxHp = Math.max(100, data.baseMaxHp || 100);
       p.basePower = Math.max(10, data.basePower || 10);
+      p.baseRegen = Math.max(0, data.baseRegen || 0);
+      p.baseArmor = Math.max(0, data.baseArmor || 0);
       p.unlockedSlots = Math.max(1, Math.min(4, data.unlockedSlots || 1));
       if (Array.isArray(data.weapons) && data.weapons.length > 0) {
         p.weapons = data.weapons.filter((w) => Boolean(WEAPONS[w.defId]));
@@ -2141,6 +2476,9 @@ export class GameEngine {
       p.defeatedBossIds = Array.isArray(data.defeatedBossIds) ? data.defeatedBossIds : [];
       p.kills = data.kills || 0;
       p.objectsBroken = data.objectsBroken || 0;
+      if (typeof data.difficultyMult === 'number') this.debug.difficultyMult = data.difficultyMult;
+      if (typeof data.objectToughnessMult === 'number') this.debug.objectToughnessMult = data.objectToughnessMult;
+      if (typeof data.perkGainMult === 'number') this.debug.perkGainMult = data.perkGainMult;
       p.hp = this.getMaxHp();
     } catch {
       // Fall back to fresh game
@@ -2154,6 +2492,7 @@ export class GameEngine {
       // Ignore storage restrictions
     }
     this.player = this.createInitialPlayer();
+    this.debug.godMode = false;
     this.initFloatingWeapons();
     this.projectiles = [];
     this.lightningArcs = [];
@@ -2162,8 +2501,9 @@ export class GameEngine {
     this.floatingTexts = [];
     this.lootDrops = [];
     this.populateWorld();
+    this.applyDifficultyScaling();
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
-    this.pushToast('New Journey Started', 'Break neutral crystals in Ring 1 to grow!', '#34d399');
+    this.pushToast('New Journey Started', 'Look for perk icons above crystals & foes!', '#34d399');
   }
 }

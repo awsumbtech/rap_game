@@ -1012,3 +1012,208 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* === 4-Stat Status Group === */
+.stat-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.stat-val.power {
+  color: #fbbf24;
+}
+
+.stat-val.armor {
+  color: #60a5fa;
+  font-size: 13.5px;
+}
+
+.icon-btn.active-tool {
+  border-color: var(--sanctuary);
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.2);
+}
+
+/* === Live Testing Debugger Drawer === */
+.debug-drawer {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 156px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 18, 30, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+  pointer-events: auto;
+  z-index: 25;
+  overflow: hidden;
+}
+
+.dbg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.dbg-title {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #a7f3d0;
+}
+
+.dbg-telemetry {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.close-btn.small {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+
+.dbg-scroll {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dbg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dbg-section-title {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.dbg-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.dbg-slider-row span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.dbg-slider-row strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #fde68a;
+}
+
+.dbg-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: #34d399;
+  cursor: pointer;
+}
+
+.dbg-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dbg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.dbg-check input {
+  accent-color: #34d399;
+}
+
+.dbg-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dbg-btn-grid.four {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dbg-btn {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.dbg-btn:hover {
+  background: rgba(51, 65, 85, 0.9);
+  border-color: var(--border-strong);
+}
+
+.dbg-btn.accent {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+.dbg-btn.perk-pwr { border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; }
+.dbg-btn.perk-life { border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; }
+.dbg-btn.perk-reg { border-color: rgba(45, 212, 191, 0.45); color: #5eead4; }
+.dbg-btn.perk-arm { border-color: rgba(96, 165, 250, 0.45); color: #93c5fd; }
+
+.dbg-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dbg-chip {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.9);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.dbg-chip:hover {
+  border-color: var(--sanctuary);
+  color: #ffffff;
+}
+
+.dbg-chip.boss {
+  border-color: rgba(249, 115, 22, 0.45);
+  color: #fdba74;
+}

@@ -2,6 +2,8 @@ export type ElementType = 'arcane' | 'lightning' | 'frost' | 'fire';
 
 export type GearTier = 1 | 2 | 3;
 
+export type PerkType = 'life' | 'power' | 'regen' | 'armor';
+
 export type ElementArmorMap = Partial<Record<ElementType, number>>;
 
 export interface ElementMeta {
@@ -55,6 +57,7 @@ export interface ArmorDefinition {
   bonusHp: number;
   bonusPower: number;
   bonusRegenPct: number;
+  bonusArmor: number;
   resistElement?: ElementType;
   resistAmount?: number;
   boostElement?: ElementType;
@@ -90,14 +93,13 @@ export interface SectorBuff {
 
 export interface SectorDefinition {
   id: string;
-  ring: number; // 0 = sanctuary, 1 = inner neutral, 2 = 3 sectors, 3 = 4 sectors
+  ring: number;
   name: string;
   subtitle: string;
-  difficultyRank: number; // 0..7
+  difficultyRank: number;
   theme: BiomeTheme;
   innerRadius: number;
   outerRadius: number;
-  // Angle range in radians (-PI to PI or 0 to 2*PI normalized in lookup)
   startAngleDeg: number;
   endAngleDeg: number;
   groundColor: string;
@@ -116,6 +118,36 @@ export interface SanctuaryZone {
   y: number;
   radius: number;
   isMain: boolean;
+}
+
+export interface WallArcSegment {
+  id: string;
+  radius: number;
+  startAngle: number; // radians
+  endAngle: number; // radians, always > startAngle
+  thickness: number;
+  accentColor: string;
+}
+
+export interface WallRadialSegment {
+  id: string;
+  angle: number; // radians
+  innerRadius: number;
+  outerRadius: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number;
+  accentColor: string;
+}
+
+export interface WallGateMarker {
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  accentColor: string;
 }
 
 export type PropKind =
@@ -154,8 +186,8 @@ export interface BreakableTemplate {
   shape: 'crystal' | 'monolith' | 'urn' | 'obelisk' | 'glacier' | 'core';
   radius: number;
   maxHp: number;
-  powerGain: number;
-  hpGain: number;
+  perkType: PerkType;
+  perkAmount: number;
   primaryColor: string;
   accentColor: string;
   weakness?: ElementType;
@@ -169,6 +201,7 @@ export interface BreakableEntity {
   x: number;
   y: number;
   hp: number;
+  baseMaxHp: number;
   maxHp: number;
   radius: number;
   rotation: number;
@@ -176,6 +209,8 @@ export interface BreakableEntity {
   respawnTimer: number;
   spawnAnchorX: number;
   spawnAnchorY: number;
+  perkType: PerkType;
+  perkAmount: number;
   weakness?: ElementType;
   elementArmor?: ElementArmorMap;
 }
@@ -188,7 +223,8 @@ export interface EnemyTemplate {
   element: ElementType;
   weakness?: ElementType;
   elementArmor?: ElementArmorMap;
-  buffLabel?: string;
+  perkType: PerkType;
+  perkAmount: number;
   radius: number;
   maxHp: number;
   damage: number;
@@ -197,8 +233,6 @@ export interface EnemyTemplate {
   attackCooldown: number;
   aggroRange: number;
   leashRange: number;
-  powerGain: number;
-  hpGain: number;
   weaponDropChance: number;
   armorDropChance: number;
   weaponDropPool: string[];
@@ -246,11 +280,15 @@ export interface EnemyEntity {
   vx: number;
   vy: number;
   hp: number;
+  baseMaxHp: number;
   maxHp: number;
+  baseDamage: number;
   damage: number;
   moveSpeed: number;
   attackCooldown: number;
   radius: number;
+  perkType: PerkType;
+  perkAmount: number;
   weakness?: ElementType;
   elementArmor?: ElementArmorMap;
   buffLabel?: string;
@@ -378,6 +416,15 @@ export interface FloatingWeaponRuntime {
   angle: number;
 }
 
+export interface DebugConfig {
+  difficultyMult: number; // 0.25 .. 5.0 (scales enemy HP, enemy dmg, and object HP)
+  objectToughnessMult: number; // 0.25 .. 6.0 (extra multiplier specifically on breakable objects)
+  perkGainMult: number; // 0.5 .. 10.0 (scales stat perk gains per kill)
+  godMode: boolean;
+  showDebugOverlay: boolean;
+  moveSpeed: number;
+}
+
 export interface PlayerState {
   x: number;
   y: number;
@@ -388,6 +435,8 @@ export interface PlayerState {
   hp: number;
   baseMaxHp: number;
   basePower: number;
+  baseRegen: number; // flat HP/s passive regen earned from Regen perk kills
+  baseArmor: number; // flat Armor earned from Armor perk kills
   moveSpeed: number;
   unlockedSlots: number;
   equippedWeaponUids: Array<string | null>;
@@ -415,6 +464,8 @@ export interface SaveData {
   version: number;
   baseMaxHp: number;
   basePower: number;
+  baseRegen: number;
+  baseArmor: number;
   unlockedSlots: number;
   equippedWeaponUids: Array<string | null>;
   equippedArmorUid: string | null;
@@ -423,15 +474,21 @@ export interface SaveData {
   defeatedBossIds: string[];
   kills: number;
   objectsBroken: number;
+  difficultyMult?: number;
+  objectToughnessMult?: number;
+  perkGainMult?: number;
 }
 
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
   power: number;
+  armor: number;
+  armorReductionPct: number;
   regenPerSec: number;
   inSanctuary: boolean;
   sanctuaryName: string | null;
+  sectorId: string;
   sectorRing: number;
   sectorName: string;
   sectorSubtitle: string;
@@ -449,6 +506,10 @@ export interface HudSnapshot {
   kills: number;
   objectsBroken: number;
   unreadGearCount: number;
+  playerX: number;
+  playerY: number;
+  fps: number;
+  debug: DebugConfig;
   nearestBoss: {
     name: string;
     title: string;

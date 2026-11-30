@@ -69,3 +69,34 @@ export function getArmoredElements(armor?: ElementArmorMap): Array<{ element: El
     heavy: (armor[el] as number) <= 0.45,
   }));
 }
+
+export const PERK_META = {
+  life: {
+    id: 'life',
+    name: 'Life',
+    shortLabel: 'HP',
+    color: '#34d399',
+    bg: '#064e3b',
+  },
+  power: {
+    id: 'power',
+    name: 'Power',
+    shortLabel: 'PWR',
+    color: '#f59e0b',
+    bg: '#78350f',
+  },
+  regen: {
+    id: 'regen',
+    name: 'Regen',
+    shortLabel: 'REG',
+    color: '#2dd4bf',
+    bg: '#134e4a',
+  },
+  armor: {
+    id: 'armor',
+    name: 'Armor',
+    shortLabel: 'ARM',
+    color: '#60a5fa',
+    bg: '#1e3a8a',
+  },
+} as const;

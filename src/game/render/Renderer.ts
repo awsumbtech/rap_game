@@ -1,4 +1,4 @@
-import { ELEMENTS, getArmoredElements } from '../data/elements';
+import { ELEMENTS, getArmoredElements, PERK_META } from '../data/elements';
 import {
   BREAKABLES,
   ENEMIES,
@@ -9,7 +9,7 @@ import {
   WORLD_RADIUS,
 } from '../data/world';
 import type { GameEngine } from '../engine/GameEngine';
-import type { BreakableEntity, ElementType, EnemyEntity, GearTier, WorldProp } from '../types';
+import type { BreakableEntity, ElementType, EnemyEntity, GearTier, PerkType, WorldProp } from '../types';
 
 const DEG = Math.PI / 180;
 
@@ -60,6 +60,7 @@ export class Renderer {
     this.drawWorldGround(ctx, engine, camX, camY);
     this.drawGroundProps(ctx, engine, camX, camY);
     this.drawSanctuaries(ctx, engine);
+    this.drawWalls(ctx, engine);
     this.drawBossTelegraphs(ctx, engine);
     this.drawRings(ctx, engine);
     this.drawBreakables(ctx, engine, camX, camY);
@@ -71,6 +72,9 @@ export class Renderer {
     this.drawLightningArcs(ctx, engine);
     this.drawParticles(ctx, engine);
     this.drawFloatingTexts(ctx, engine);
+    if (engine.debug.showDebugOverlay) {
+      this.drawDebugOverlay(ctx, engine);
+    }
 
     ctx.restore();
 
@@ -825,7 +829,8 @@ export class Renderer {
     }
     ctx.restore();
 
-    if (brk.hp < brk.maxHp) {
+    const hasDmgBar = brk.hp < brk.maxHp;
+    if (hasDmgBar) {
       const bw = Math.max(28, r * 1.7);
       const bh = 4;
       const ratio = Math.max(0, brk.hp / brk.maxHp);
@@ -834,6 +839,9 @@ export class Renderer {
       ctx.fillStyle = tpl.accentColor;
       ctx.fillRect(-bw / 2, -r - 12, bw * ratio, bh);
     }
+
+    // Floating Perk Icon showing exact upgrade (Life, Power, Regen, or Armor)
+    this.drawPerkBadge(ctx, 0, hasDmgBar ? -r - 24 : -r - 15, brk.perkType, 8.5);
 
     ctx.restore();
   }
@@ -1042,14 +1050,14 @@ export class Renderer {
     ctx.fillStyle = tpl.isBoss ? elemMeta.color : '#ef4444';
     ctx.fillRect(-bw / 2, barY, bw * hpRatio, bh);
 
-    // Weakness + Multi-Element Armor badges ONLY on Ring 2+ enemies/bosses (Ring 1 stays clean neutral!)
+    // Weakness + Multi-Element Armor badges (Ring 2+) + Single Perk Icon above EVERY enemy!
     const armored = getArmoredElements(enemy.elementArmor);
+    const badgeY = barY - 13;
     if (enemy.weakness || armored.length > 0) {
-      const badgeY = barY - 13;
       const armorPipWidth = armored.length > 0 ? 10 + armored.length * 10 : 0;
       const weakWidth = enemy.weakness ? 46 : 0;
       const totalW = weakWidth + armorPipWidth + 6;
-      const startX = -totalW / 2;
+      const startX = -totalW / 2 - 11;
 
       ctx.save();
       ctx.fillStyle = 'rgba(11, 16, 26, 0.9)';
@@ -1072,7 +1080,6 @@ export class Renderer {
       }
 
       if (armored.length > 0) {
-        // Vertical separator + compact elemental armor shields
         ctx.beginPath();
         ctx.moveTo(curX - 3, badgeY - 5);
         ctx.lineTo(curX - 3, badgeY + 5);
@@ -1094,6 +1101,12 @@ export class Renderer {
         }
       }
       ctx.restore();
+
+      // Place Perk Icon cleanly to the right of the weakness pill
+      this.drawPerkBadge(ctx, startX + totalW + 12, badgeY, enemy.perkType, tpl.isBoss ? 10 : 8.5);
+    } else {
+      // Neutral Ring 1 enemy: clean centered Perk Icon above HP bar!
+      this.drawPerkBadge(ctx, 0, badgeY - 1, enemy.perkType, tpl.isBoss ? 10 : 8.5);
     }
 
     ctx.restore();
@@ -1711,11 +1724,29 @@ export class Renderer {
       }
     }
 
+    // Draw solid sector walls on the minimap with clear gaps at every gateway!
+    ctx.lineCap = 'round';
+    for (const w of engine.walls.arcWalls) {
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius * scale, w.startAngle, w.endAngle);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+    }
+    for (const rw of engine.walls.radialWalls) {
+      ctx.beginPath();
+      ctx.moveTo(rw.x1 * scale, rw.y1 * scale);
+      ctx.lineTo(rw.x2 * scale, rw.y2 * scale);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+    }
+
     // Sanctuaries
     for (const s of SANCTUARIES) {
       ctx.beginPath();
       ctx.arc(s.x * scale, s.y * scale, Math.max(3, s.radius * scale), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(52, 211, 153, 0.62)';
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.65)';
       ctx.fill();
     }
 
@@ -1747,6 +1778,198 @@ export class Renderer {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
+    ctx.restore();
+  }
+
+  private drawWalls(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    const { arcWalls, radialWalls, gates } = engine.walls;
+
+    // 1. Glowing stone threshold mats at every Gateway Entryway
+    for (const g of gates) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.angle);
+      ctx.fillStyle = `${g.accentColor}1e`;
+      this.roundRect(ctx, -28, -g.width / 2, 56, g.width, 10);
+      ctx.fill();
+      ctx.strokeStyle = `${g.accentColor}66`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 2. Solid Arc Fortress Walls separating rings
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const w of arcWalls) {
+      // Soft drop shadow
+      ctx.beginPath();
+      ctx.arc(5, 8, w.radius, w.startAngle, w.endAngle);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = w.thickness + 8;
+      ctx.stroke();
+
+      // Main heavy stone masonry base
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius, w.startAngle, w.endAngle);
+      ctx.strokeStyle = '#1b2535';
+      ctx.lineWidth = w.thickness;
+      ctx.stroke();
+
+      // Raised bevel stone cap
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius, w.startAngle, w.endAngle);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = w.thickness - 8;
+      ctx.stroke();
+
+      // Carved glowing rune channel along wall crest
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius, w.startAngle, w.endAngle);
+      ctx.strokeStyle = `${w.accentColor}88`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([18, 16]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 3. Solid Radial Fortress Walls separating sectors
+    for (const rw of radialWalls) {
+      ctx.beginPath();
+      ctx.moveTo(rw.x1 + 5, rw.y1 + 8);
+      ctx.lineTo(rw.x2 + 5, rw.y2 + 8);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = rw.thickness + 8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rw.x1, rw.y1);
+      ctx.lineTo(rw.x2, rw.y2);
+      ctx.strokeStyle = '#1b2535';
+      ctx.lineWidth = rw.thickness;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rw.x1, rw.y1);
+      ctx.lineTo(rw.x2, rw.y2);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = rw.thickness - 8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rw.x1, rw.y1);
+      ctx.lineTo(rw.x2, rw.y2);
+      ctx.strokeStyle = `${rw.accentColor}99`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([18, 16]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  private drawPerkBadge(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    perk: PerkType,
+    radius: number,
+  ): void {
+    const meta = PERK_META[perk];
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Circular crisp badge container
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(9, 13, 20, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const s = radius * 0.56;
+    ctx.fillStyle = meta.color;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 0.8;
+
+    if (perk === 'life') {
+      // Crisp Heart / Vitality icon
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.9);
+      ctx.bezierCurveTo(-s * 1.15, s * 0.15, -s * 1.1, -s * 0.9, 0, -s * 0.28);
+      ctx.bezierCurveTo(s * 1.1, -s * 0.9, s * 1.15, s * 0.15, 0, s * 0.9);
+      ctx.closePath();
+      ctx.fill();
+    } else if (perk === 'power') {
+      // Crisp 4-point Arcane Power Star
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8 - Math.PI / 2;
+        const rad = i % 2 === 0 ? s * 1.1 : s * 0.42;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else if (perk === 'regen') {
+      // Crisp Healing Droplet icon
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 1.1);
+      ctx.quadraticCurveTo(s * 0.95, s * 0.1, 0, s * 0.95);
+      ctx.quadraticCurveTo(-s * 0.95, s * 0.1, 0, -s * 1.1);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Crisp Armor Shield icon
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 1.0);
+      ctx.lineTo(s * 0.85, -s * 0.55);
+      ctx.lineTo(s * 0.72, s * 0.3);
+      ctx.lineTo(0, s * 1.0);
+      ctx.lineTo(-s * 0.72, s * 0.3);
+      ctx.lineTo(-s * 0.85, -s * 0.55);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawDebugOverlay(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    ctx.save();
+    // Draw aggro ranges for nearby enemies
+    for (const e of engine.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - engine.player.x, e.y - engine.player.y) > 900) continue;
+      const tpl = ENEMIES[e.templateId];
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, tpl.aggroRange, 0, Math.PI * 2);
+      ctx.strokeStyle = e.aggro ? 'rgba(248, 113, 113, 0.35)' : 'rgba(250, 204, 21, 0.18)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Highlight solid wall collision centerlines in neon green
+    for (const w of engine.walls.arcWalls) {
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius, w.startAngle, w.endAngle);
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    for (const rw of engine.walls.radialWalls) {
+      ctx.beginPath();
+      ctx.moveTo(rw.x1, rw.y1);
+      ctx.lineTo(rw.x2, rw.y2);
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
