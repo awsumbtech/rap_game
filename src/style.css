@@ -209,6 +209,44 @@ body {
   margin-top: 1px;
 }
 
+.zone-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.zone-pills:empty {
+  display: none;
+}
+
+.sector-pill {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.88);
+  color: var(--text-primary);
+}
+
+.sector-pill.neutral {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.sector-pill.armor {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.sector-pill.buff {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
 /* === Top-Center Boss Health Bar === */
 .boss-bar-wrap {
   position: absolute;

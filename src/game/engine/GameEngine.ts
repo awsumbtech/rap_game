@@ -4,7 +4,8 @@ import {
   BOSS_SPAWNS,
   BREAKABLES,
   ENEMIES,
-  getZoneAt,
+  generateWorldProps,
+  getSectorAt,
   SANCTUARIES,
   WORLD_RADIUS,
 } from '../data/world';
@@ -27,6 +28,7 @@ import type {
   SaveData,
   ToastNotification,
   WeaponDefinition,
+  WorldProp,
 } from '../types';
 import { AudioManager } from './AudioManager';
 
@@ -49,6 +51,7 @@ function makeUid(prefix: string): string {
 
 export class GameEngine {
   public player: PlayerState;
+  public props: WorldProp[] = [];
   public breakables: BreakableEntity[] = [];
   public enemies: EnemyEntity[] = [];
   public projectiles: Projectile[] = [];
@@ -84,6 +87,7 @@ export class GameEngine {
     this.player = this.createInitialPlayer();
     this.loadSave();
     this.initFloatingWeapons();
+    this.props = generateWorldProps();
     this.populateWorld();
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
@@ -107,7 +111,7 @@ export class GameEngine {
 
     return {
       x: 0,
-      y: 36,
+      y: 42,
       vx: 0,
       vy: 0,
       facing: 0,
@@ -115,7 +119,7 @@ export class GameEngine {
       hp: 120,
       baseMaxHp: 100,
       basePower: 10,
-      moveSpeed: 215,
+      moveSpeed: 220,
       unlockedSlots: 1,
       equippedWeaponUids: [starterWeapon.uid, null, null, null],
       equippedArmorUid: starterArmor.uid,
@@ -185,9 +189,17 @@ export class GameEngine {
     return false;
   }
 
-  private isNearBossArena(x: number, y: number, pad = 210): boolean {
+  private isNearBossArena(x: number, y: number, pad = 195): boolean {
     for (const b of BOSS_SPAWNS) {
       if (Math.hypot(x - b.x, y - b.y) < pad) return true;
+    }
+    return false;
+  }
+
+  private isNearSolidProp(x: number, y: number, pad = 28): boolean {
+    for (const prop of this.props) {
+      if (!prop.solid) continue;
+      if (Math.hypot(x - prop.x, y - prop.y) < prop.radius + pad) return true;
     }
     return false;
   }
@@ -197,61 +209,26 @@ export class GameEngine {
     this.enemies = [];
     const rand = createSeededRandom(42077);
 
-    // Ring of beginner crystals right around the main Sanctuary so players can farm immediately
+    // Ring of beginner neutral crystals right outside Sanctuary Heart
     const starterRingCount = 14;
     for (let i = 0; i < starterRingCount; i++) {
-      const angle = (Math.PI * 2 * i) / starterRingCount + (rand() - 0.5) * 0.16;
-      const dist = 285 + rand() * 140;
+      const angle = (Math.PI * 2 * i) / starterRingCount + (rand() - 0.5) * 0.14;
+      const dist = 280 + rand() * 135;
       const x = Math.cos(angle) * dist;
       const y = Math.sin(angle) * dist;
+      if (this.isNearSolidProp(x, y, 24)) continue;
       const tplId = i % 3 === 0 ? 'vitality_monolith' : 'arcane_crystal';
       this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
     }
 
-    const breakableBandSpecs: Array<{
-      minR: number;
-      maxR: number;
-      count: number;
-      pool: string[];
-    }> = [
-      { minR: 430, maxR: 980, count: 36, pool: ['arcane_crystal', 'vitality_monolith', 'runic_urn'] },
-      { minR: 1050, maxR: 1780, count: 44, pool: ['storm_quartz', 'aether_obelisk'] },
-      { minR: 1850, maxR: 2560, count: 44, pool: ['cryo_pillar', 'glacier_heart'] },
-      { minR: 2640, maxR: WORLD_RADIUS - 140, count: 42, pool: ['magma_relic', 'solar_core'] },
+    // Breakables across Ring 1 (neutral), Ring 2 (3 sectors), Ring 3 (4 sectors)
+    const ringBreakableCounts: Array<{ minR: number; maxR: number; count: number }> = [
+      { minR: 420, maxR: 940, count: 34 },
+      { minR: 1020, maxR: 1810, count: 52 },
+      { minR: 1910, maxR: WORLD_RADIUS - 130, count: 60 },
     ];
 
-    for (const band of breakableBandSpecs) {
-      let placed = 0;
-      let attempts = 0;
-      while (placed < band.count && attempts < band.count * 8) {
-        attempts += 1;
-        const angle = rand() * Math.PI * 2;
-        const dist = band.minR + rand() * (band.maxR - band.minR);
-        const x = Math.cos(angle) * dist;
-        const y = Math.sin(angle) * dist;
-        if (this.isInsideAnySanctuary(x, y, 45)) continue;
-        if (this.isNearBossArena(x, y, 165)) continue;
-        if (this.breakables.some((b) => Math.hypot(b.x - x, b.y - y) < 62)) continue;
-        const tplId = band.pool[Math.floor(rand() * band.pool.length)];
-        this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
-        placed += 1;
-      }
-    }
-
-    // Spawn regular enemies in packs across zones
-    const enemyBandSpecs: Array<{
-      minR: number;
-      maxR: number;
-      count: number;
-      pool: string[];
-    }> = [
-      { minR: 470, maxR: 970, count: 16, pool: ['glimmer_wisp', 'glimmer_wisp', 'stone_sentinel'] },
-      { minR: 1080, maxR: 1760, count: 22, pool: ['arc_stalker', 'voltaic_golem'] },
-      { minR: 1880, maxR: 2540, count: 24, pool: ['rime_wraith', 'frostbound_knight'] },
-      { minR: 2660, maxR: WORLD_RADIUS - 170, count: 24, pool: ['cinder_fiend', 'obsidian_archon'] },
-    ];
-
-    for (const band of enemyBandSpecs) {
+    for (const band of ringBreakableCounts) {
       let placed = 0;
       let attempts = 0;
       while (placed < band.count && attempts < band.count * 10) {
@@ -260,24 +237,106 @@ export class GameEngine {
         const dist = band.minR + rand() * (band.maxR - band.minR);
         const x = Math.cos(angle) * dist;
         const y = Math.sin(angle) * dist;
-        if (this.isInsideAnySanctuary(x, y, 110)) continue;
-        if (this.isNearBossArena(x, y, 220)) continue;
+        if (this.isInsideAnySanctuary(x, y, 45)) continue;
+        if (this.isNearBossArena(x, y, 160)) continue;
+        if (this.isNearSolidProp(x, y, 28)) continue;
+        if (this.breakables.some((b) => Math.hypot(b.x - x, b.y - y) < 64)) continue;
+
+        const sector = getSectorAt(x, y);
+        const pool = this.getBreakablePoolForSector(sector.id);
+        const tplId = pool[Math.floor(rand() * pool.length)];
+        this.spawnBreakable(tplId, x, y, rand() * Math.PI * 2);
+        placed += 1;
+      }
+    }
+
+    // Enemies across Ring 1 (neutral), Ring 2 (3 progressive sectors), Ring 3 (4 progressive sectors)
+    const ringEnemyCounts: Array<{ minR: number; maxR: number; count: number }> = [
+      { minR: 460, maxR: 935, count: 16 },
+      { minR: 1050, maxR: 1800, count: 28 },
+      { minR: 1930, maxR: WORLD_RADIUS - 150, count: 36 },
+    ];
+
+    for (const band of ringEnemyCounts) {
+      let placed = 0;
+      let attempts = 0;
+      while (placed < band.count && attempts < band.count * 12) {
+        attempts += 1;
+        const angle = rand() * Math.PI * 2;
+        const dist = band.minR + rand() * (band.maxR - band.minR);
+        const x = Math.cos(angle) * dist;
+        const y = Math.sin(angle) * dist;
+        if (this.isInsideAnySanctuary(x, y, 105)) continue;
+        if (this.isNearBossArena(x, y, 210)) continue;
+        if (this.isNearSolidProp(x, y, 36)) continue;
         if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 120)) continue;
-        const tplId = band.pool[Math.floor(rand() * band.pool.length)];
+
+        const sector = getSectorAt(x, y);
+        const pool = this.getEnemyPoolForSector(sector.id);
+        const tplId = pool[Math.floor(rand() * pool.length)];
         this.spawnEnemy(tplId, x, y);
         placed += 1;
       }
     }
 
-    // Spawn Bosses at fixed iconic landmarks
+    // Spawn Bosses at iconic sector arenas
     for (const bossCfg of BOSS_SPAWNS) {
       this.spawnEnemy(bossCfg.templateId, bossCfg.x, bossCfg.y);
+    }
+  }
+
+  private getBreakablePoolForSector(sectorId: string): string[] {
+    switch (sectorId) {
+      case 'ring1_meadow':
+        return ['arcane_crystal', 'vitality_monolith', 'runic_urn'];
+      case 'ring2_stormglass':
+        return ['storm_quartz', 'aether_obelisk'];
+      case 'ring2_frostveil':
+        return ['cryo_pillar', 'aether_obelisk'];
+      case 'ring2_ashen':
+        return ['ashen_urn', 'cryo_pillar'];
+      case 'ring3_tempest':
+        return ['tempest_crystal'];
+      case 'ring3_permafrost':
+        return ['glacier_heart'];
+      case 'ring3_cinder':
+        return ['magma_relic'];
+      case 'ring3_obsidian':
+      default:
+        return ['magma_relic', 'solar_core'];
+    }
+  }
+
+  private getEnemyPoolForSector(sectorId: string): string[] {
+    switch (sectorId) {
+      case 'ring1_meadow':
+        return ['glimmer_wisp', 'glimmer_wisp', 'stone_sentinel'];
+      case 'ring2_stormglass':
+        return ['arc_stalker', 'voltaic_golem'];
+      case 'ring2_frostveil':
+        return ['rime_wraith', 'voltaic_golem'];
+      case 'ring2_ashen':
+        return ['frostbound_knight', 'rime_wraith'];
+      case 'ring3_tempest':
+        return ['tempest_archon', 'voltaic_golem'];
+      case 'ring3_permafrost':
+        return ['permafrost_warden', 'rime_wraith'];
+      case 'ring3_cinder':
+        return ['cinder_fiend', 'frostbound_knight'];
+      case 'ring3_obsidian':
+      default:
+        return ['obsidian_archon', 'cinder_fiend'];
     }
   }
 
   private spawnBreakable(templateId: string, x: number, y: number, rotation: number): void {
     const tpl = BREAKABLES[templateId];
     if (!tpl) return;
+    const sector = getSectorAt(x, y);
+    // Inner Ring 1 has NO weaknesses or armor! Outer rings inherit sector rules.
+    const weakness = sector.ring >= 2 ? tpl.weakness ?? sector.weakness : undefined;
+    const elementArmor = sector.ring >= 2 ? tpl.elementArmor ?? sector.elementArmor : undefined;
+
     this.breakables.push({
       id: makeUid('brk'),
       templateId,
@@ -291,24 +350,53 @@ export class GameEngine {
       respawnTimer: 0,
       spawnAnchorX: x,
       spawnAnchorY: y,
+      weakness,
+      elementArmor,
     });
   }
 
   private spawnEnemy(templateId: string, x: number, y: number): void {
     const tpl = ENEMIES[templateId];
     if (!tpl) return;
+    const sector = getSectorAt(x, y);
+
+    // Apply sector buff & matchup rules ONLY for Ring 2+ non-boss enemies (bosses define explicit matchups)
+    const buff = !tpl.isBoss && sector.ring >= 2 ? sector.buff : undefined;
+    const maxHp = Math.round(tpl.maxHp * (buff?.hpMult ?? 1));
+    const damage = Math.round(tpl.damage * (buff?.damageMult ?? 1));
+    const moveSpeed = tpl.moveSpeed * (buff?.speedMult ?? 1);
+    const attackCooldown = tpl.attackCooldown / (buff?.attackRateMult ?? 1);
+
+    const weakness = tpl.isBoss
+      ? tpl.weakness
+      : sector.ring >= 2
+        ? tpl.weakness ?? sector.weakness
+        : undefined;
+    const elementArmor = tpl.isBoss
+      ? tpl.elementArmor
+      : sector.ring >= 2
+        ? tpl.elementArmor ?? sector.elementArmor
+        : undefined;
+
     this.enemies.push({
       id: makeUid('enm'),
       templateId,
+      sectorId: sector.id,
       x,
       y,
       spawnX: x,
       spawnY: y,
       vx: 0,
       vy: 0,
-      hp: tpl.maxHp,
-      maxHp: tpl.maxHp,
+      hp: maxHp,
+      maxHp,
+      damage,
+      moveSpeed,
+      attackCooldown,
       radius: tpl.radius,
+      weakness,
+      elementArmor,
+      buffLabel: buff?.label,
       attackTimer: 0.6 + Math.random() * 0.6,
       specialTimer: 3.4,
       hitFlash: 0,
@@ -342,17 +430,30 @@ export class GameEngine {
     this.updateLootDrops(dt);
     this.updateEffects(dt);
 
-    // Smooth camera follow
     const camLerp = 1 - Math.exp(-8.5 * dt);
     this.cameraX += (this.player.x - this.cameraX) * camLerp;
     this.cameraY += (this.player.y - this.cameraY) * camLerp;
     this.screenShake = Math.max(0, this.screenShake - dt * 26);
 
-    // Periodic save
     this.saveTimer += dt;
     if (this.saveTimer >= 5) {
       this.saveTimer = 0;
       this.saveGame();
+    }
+  }
+
+  private resolveSolidPropCollision(entity: { x: number; y: number; radius: number }): void {
+    for (const prop of this.props) {
+      if (!prop.solid) continue;
+      const dx = entity.x - prop.x;
+      const dy = entity.y - prop.y;
+      const d = Math.hypot(dx, dy);
+      const minD = entity.radius + prop.radius;
+      if (d > 0.001 && d < minD) {
+        const push = minD - d;
+        entity.x += (dx / d) * push;
+        entity.y += (dy / d) * push;
+      }
     }
   }
 
@@ -373,14 +474,14 @@ export class GameEngine {
 
     // Clamp to world boundary
     const distFromCenter = Math.hypot(p.x, p.y);
-    const maxDist = WORLD_RADIUS - p.radius - 12;
+    const maxDist = WORLD_RADIUS - p.radius - 14;
     if (distFromCenter > maxDist) {
       const scale = maxDist / distFromCenter;
       p.x *= scale;
       p.y *= scale;
     }
 
-    // Soft collision with intact breakables
+    // Smooth collision with breakables and solid environmental props
     for (const brk of this.breakables) {
       if (brk.respawnTimer > 0) continue;
       const dx = p.x - brk.x;
@@ -393,6 +494,7 @@ export class GameEngine {
         p.y += (dy / d) * push;
       }
     }
+    this.resolveSolidPropCollision(p);
 
     // Check Sanctuary status
     let inside: string | null = null;
@@ -482,10 +584,8 @@ export class GameEngine {
       const dist = Math.hypot(enemy.x - p.x, enemy.y - p.y) - enemy.radius;
       if (dist > def.range) continue;
 
-      const tpl = ENEMIES[enemy.templateId];
-      // Prefer enemies weak to this weapon and closer/aggroed enemies
       let score = dist;
-      if (tpl.weakness === def.element) score *= 0.72;
+      if (enemy.weakness === def.element) score *= 0.7;
       if (enemy.aggro) score *= 0.82;
       if (score < bestEnemyScore) {
         bestEnemyScore = score;
@@ -534,7 +634,6 @@ export class GameEngine {
 
     this.audio.playCast(def.element, def.tier);
 
-    // Muzzle spark
     for (let i = 0; i < 4; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 35 + Math.random() * 55;
@@ -550,7 +649,6 @@ export class GameEngine {
       );
     }
 
-    // Lightning is instant with branching!
     if (def.element === 'lightning') {
       this.fireLightningWeapon(def, runtime.x, runtime.y, target, damage);
       return;
@@ -656,7 +754,6 @@ export class GameEngine {
           this.damageBreakable(bt.entity, branchDmg, 'lightning');
         }
 
-        // T3 Tempest Sovereign secondary chain!
         if (def.secondaryBranch && def.secondaryBranch > 0) {
           const subTargets = this.findNearestBranchTargets(
             bt.entity.x,
@@ -712,7 +809,6 @@ export class GameEngine {
       if (brk.respawnTimer > 0 || excludeIds.has(brk.id)) continue;
       const dist = Math.hypot(brk.x - x, brk.y - y);
       if (dist <= range) {
-        // Slightly prefer enemies over crystals when branching
         candidates.push({ kind: 'breakable', entity: brk, dist: dist + 35 });
       }
     }
@@ -786,18 +882,31 @@ export class GameEngine {
   private damageBreakable(brk: BreakableEntity, rawDamage: number, element: ElementType): void {
     if (brk.respawnTimer > 0) return;
     const tpl = BREAKABLES[brk.templateId];
-    const { mult, relation } = getElementDamageMultiplier(element, tpl.weakness);
+    const { mult, relation } = getElementDamageMultiplier(element, brk.weakness, brk.elementArmor);
     const dmg = Math.max(1, Math.round(rawDamage * mult));
 
     brk.hp -= dmg;
     brk.hitFlash = 1;
 
+    const label =
+      relation === 'weak'
+        ? `${dmg}!`
+        : relation === 'heavy_armor'
+          ? `${dmg} ARM`
+          : `${dmg}`;
+    const color =
+      relation === 'weak'
+        ? '#fde047'
+        : relation === 'heavy_armor' || relation === 'armored'
+          ? '#94a3b8'
+          : ELEMENTS[element].glow;
+
     this.spawnFloatingText(
       brk.x + (Math.random() - 0.5) * 14,
       brk.y - brk.radius - 4,
-      relation === 'weak' ? `${dmg}!` : `${dmg}`,
-      relation === 'weak' ? '#fde047' : ELEMENTS[element].glow,
-      relation === 'weak' ? 1.08 : 0.9,
+      label,
+      color,
+      relation === 'weak' ? 1.08 : 0.88,
       relation === 'weak',
     );
 
@@ -822,7 +931,6 @@ export class GameEngine {
       this.player.objectsBroken += 1;
       this.audio.playBreak();
 
-      // Directly grant permanent stats! (No upgrade menus!)
       this.player.basePower += tpl.powerGain;
       this.player.baseMaxHp += tpl.hpGain;
       this.player.hp = Math.min(this.getMaxHp(), this.player.hp + tpl.hpGain);
@@ -893,7 +1001,6 @@ export class GameEngine {
 
       const tpl = ENEMIES[enemy.templateId];
 
-      // Status effects: Frostbite & Burn DoT + Fire Spread
       const st = enemy.status;
       if (st.slowTimer > 0) st.slowTimer = Math.max(0, st.slowTimer - dt);
       if (st.freezeTimer > 0) {
@@ -921,7 +1028,6 @@ export class GameEngine {
             'diamond',
           );
         }
-        // Fire catches nearby enemies on fire!
         st.burnSpreadTick -= dt;
         if (st.burnSpreadTick <= 0 && st.burnSpreadRadius > 0) {
           st.burnSpreadTick = 0.85;
@@ -951,7 +1057,6 @@ export class GameEngine {
         }
       }
 
-      // If frozen solid, skip movement and attacks
       if (st.freezeTimer > 0) {
         if (Math.random() < dt * 5) {
           this.spawnParticle(
@@ -971,7 +1076,6 @@ export class GameEngine {
       const speedMult = st.slowTimer > 0 ? 1 - st.slowFactor : 1;
       const attackRateMult = st.slowTimer > 0 ? 1 - st.slowFactor * 0.9 : 1;
 
-      // Active Boss telegraph execution
       if (enemy.telegraph) {
         enemy.telegraph.timer -= dt * (0.45 + 0.55 * attackRateMult);
         if (enemy.telegraph.timer <= 0) {
@@ -998,25 +1102,23 @@ export class GameEngine {
         const desiredRange = Math.max(tpl.attackRange * 0.85, enemy.radius + p.radius + 8);
 
         if (distToPlayer > desiredRange) {
-          const nextX = enemy.x + Math.cos(angle) * tpl.moveSpeed * speedMult * dt;
-          const nextY = enemy.y + Math.sin(angle) * tpl.moveSpeed * speedMult * dt;
-          // Enemies respect Sanctuary boundaries!
+          const nextX = enemy.x + Math.cos(angle) * enemy.moveSpeed * speedMult * dt;
+          const nextY = enemy.y + Math.sin(angle) * enemy.moveSpeed * speedMult * dt;
           if (!this.isInsideAnySanctuary(nextX, nextY, enemy.radius + 6)) {
             enemy.x = nextX;
             enemy.y = nextY;
+            this.resolveSolidPropCollision(enemy);
           } else {
             enemy.aggro = false;
           }
         }
 
-        // Standard attack
         enemy.attackTimer -= dt * attackRateMult;
         if (enemy.attackTimer <= 0 && distToPlayer <= tpl.attackRange + p.radius + 14) {
-          enemy.attackTimer = tpl.attackCooldown;
+          enemy.attackTimer = enemy.attackCooldown;
           this.performEnemyAttack(enemy, tpl);
         }
 
-        // Boss telegraphed special attack
         if (tpl.isBoss) {
           enemy.specialTimer -= dt * attackRateMult;
           if (enemy.specialTimer <= 0 && distToPlayer <= tpl.aggroRange + 90) {
@@ -1025,11 +1127,11 @@ export class GameEngine {
           }
         }
       } else {
-        // Return calmly to home spawn & slowly recover HP
         if (distFromHome > 12) {
           const homeAngle = Math.atan2(enemy.spawnY - enemy.y, enemy.spawnX - enemy.x);
-          enemy.x += Math.cos(homeAngle) * tpl.moveSpeed * 0.9 * dt;
-          enemy.y += Math.sin(homeAngle) * tpl.moveSpeed * 0.9 * dt;
+          enemy.x += Math.cos(homeAngle) * enemy.moveSpeed * 0.9 * dt;
+          enemy.y += Math.sin(homeAngle) * enemy.moveSpeed * 0.9 * dt;
+          this.resolveSolidPropCollision(enemy);
           enemy.facing = homeAngle;
         }
         if (enemy.hp < enemy.maxHp) {
@@ -1044,7 +1146,6 @@ export class GameEngine {
     const angle = Math.atan2(p.y - enemy.y, p.x - enemy.x);
 
     if (tpl.attackRange <= 70) {
-      // Short-range arcane pulse / strike
       this.rings.push({
         x: enemy.x + Math.cos(angle) * (enemy.radius + 10),
         y: enemy.y + Math.sin(angle) * (enemy.radius + 10),
@@ -1057,10 +1158,9 @@ export class GameEngine {
         lineWidth: 2,
       });
       if (Math.hypot(p.x - enemy.x, p.y - enemy.y) <= tpl.attackRange + p.radius + 16) {
-        this.damagePlayer(tpl.damage, tpl.element);
+        this.damagePlayer(enemy.damage, tpl.element);
       }
     } else {
-      // Ranged magic bolt
       const speed = tpl.isBoss ? 320 : 275;
       const count = tpl.isBoss ? 3 : 1;
       for (let i = 0; i < count; i++) {
@@ -1074,7 +1174,7 @@ export class GameEngine {
           vx: Math.cos(angle + spread) * speed,
           vy: Math.sin(angle + spread) * speed,
           radius: tpl.isBoss ? 8 : 6,
-          damage: tpl.damage,
+          damage: enemy.damage,
           life: 0,
           maxLife: 1.65,
           pierceLeft: 1,
@@ -1094,7 +1194,7 @@ export class GameEngine {
         radius: 88,
         timer: 1.05,
         duration: 1.05,
-        damage: tpl.damage * 1.65,
+        damage: enemy.damage * 1.65,
         element: 'lightning',
       };
     } else if (tpl.element === 'frost') {
@@ -1105,7 +1205,7 @@ export class GameEngine {
         radius: 190,
         timer: 1.15,
         duration: 1.15,
-        damage: tpl.damage * 1.55,
+        damage: enemy.damage * 1.55,
         element: 'frost',
       };
     } else {
@@ -1116,7 +1216,7 @@ export class GameEngine {
         radius: 108,
         timer: 1.15,
         duration: 1.15,
-        damage: tpl.damage * 1.75,
+        damage: enemy.damage * 1.75,
         element: 'fire',
       };
     }
@@ -1151,7 +1251,6 @@ export class GameEngine {
       this.spawnParticle(tg.x, tg.y, Math.cos(a) * sp, Math.sin(a) * sp, elemMeta.glow, 4.5, 0.45, 'diamond');
     }
 
-    // Radial bonus projectiles on nova/meteor for exciting dodging
     if (tg.kind === 'nova' || tg.kind === 'meteor') {
       const bolts = tg.kind === 'nova' ? 8 : 6;
       for (let i = 0; i < bolts; i++) {
@@ -1202,9 +1301,8 @@ export class GameEngine {
     );
 
     if (p.hp <= 0) {
-      // Return safely to Sanctuary Heart with all stats & gear intact
       p.x = 0;
-      p.y = 32;
+      p.y = 42;
       p.hp = this.getMaxHp();
       p.inSanctuary = true;
       p.sanctuaryName = 'Sanctuary Heart';
@@ -1233,8 +1331,7 @@ export class GameEngine {
 
   private applyDotDamage(enemy: EnemyEntity, amount: number, element: ElementType): void {
     if (enemy.dead || amount <= 0) return;
-    const tpl = ENEMIES[enemy.templateId];
-    const { mult } = getElementDamageMultiplier(element, tpl.weakness, tpl.resistance);
+    const { mult } = getElementDamageMultiplier(element, enemy.weakness, enemy.elementArmor);
     const dmg = amount * mult;
     enemy.hp -= dmg;
 
@@ -1261,30 +1358,39 @@ export class GameEngine {
   ): void {
     if (enemy.dead) return;
     const tpl = ENEMIES[enemy.templateId];
-    const { mult, relation } = getElementDamageMultiplier(element, tpl.weakness, tpl.resistance);
+    const { mult, relation } = getElementDamageMultiplier(element, enemy.weakness, enemy.elementArmor);
     const dmg = Math.max(1, Math.round(rawDamage * mult));
 
     enemy.hp -= dmg;
     enemy.hitFlash = 1;
     enemy.aggro = true;
 
-    const label = relation === 'weak' ? `${dmg} WEAK!` : relation === 'resist' ? `${dmg}` : `${dmg}`;
+    const label =
+      relation === 'weak'
+        ? `${dmg} WEAK!`
+        : relation === 'heavy_armor'
+          ? `${dmg} ARMORED`
+          : relation === 'armored'
+            ? `${dmg} ARM`
+            : `${dmg}`;
     const color =
       relation === 'weak'
         ? '#fde047'
-        : relation === 'resist'
-          ? '#94a3b8'
-          : ELEMENTS[element].glow;
+        : relation === 'heavy_armor'
+          ? '#64748b'
+          : relation === 'armored'
+            ? '#94a3b8'
+            : ELEMENTS[element].glow;
+
     this.spawnFloatingText(
       enemy.x + (Math.random() - 0.5) * 16,
       enemy.y - enemy.radius - 8,
       label,
       color,
-      relation === 'weak' ? 1.12 : 0.94,
+      relation === 'weak' ? 1.12 : relation === 'heavy_armor' ? 0.84 : 0.94,
       relation === 'weak',
     );
 
-    // Apply elemental statuses from projectile
     if (proj && element === 'frost') {
       if (proj.slowFactor && proj.slowDuration) {
         enemy.status.slowFactor = Math.max(enemy.status.slowFactor, proj.slowFactor);
@@ -1301,7 +1407,6 @@ export class GameEngine {
         enemy.status.frostbiteDps = Math.max(enemy.status.frostbiteDps, dmg * proj.frostbiteDpsRatio * 0.55);
       }
 
-      // Frost T3 Ice Burst AoE!
       if (proj.iceBurstRadius && proj.iceBurstRatio) {
         this.triggerIceBurst(enemy.x, enemy.y, proj.iceBurstRadius, dmg * proj.iceBurstRatio, enemy.id);
       }
@@ -1314,7 +1419,6 @@ export class GameEngine {
         enemy.status.burnSpreadRadius = Math.max(enemy.status.burnSpreadRadius, proj.burnSpreadRadius ?? 90);
         if (enemy.status.burnSpreadTick <= 0) enemy.status.burnSpreadTick = 0.65;
       }
-      // Fire T2/T3 Explosion!
       if (proj.explosionRadius && proj.explosionRatio) {
         this.triggerFireExplosion(
           enemy.x,
@@ -1329,7 +1433,6 @@ export class GameEngine {
       }
     }
 
-    // Impact particles
     const elemMeta = ELEMENTS[element];
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -1526,7 +1629,6 @@ export class GameEngine {
       }
     }
 
-    // Standard gear drop rolls
     if (tpl.weaponDropPool.length > 0 && Math.random() < tpl.weaponDropChance) {
       const wId = tpl.weaponDropPool[Math.floor(Math.random() * tpl.weaponDropPool.length)];
       this.spawnLootDrop('weapon', wId, enemy.x - 14, enemy.y);
@@ -1706,7 +1808,6 @@ export class GameEngine {
       proj.x += proj.vx * dt;
       proj.y += proj.vy * dt;
 
-      // Trail spark
       if (Math.random() < dt * 28) {
         const elemMeta = ELEMENTS[proj.element];
         this.spawnParticle(
@@ -1724,7 +1825,6 @@ export class GameEngine {
       if (proj.fromPlayer) {
         let destroyed = false;
 
-        // Check enemies
         for (const enemy of this.enemies) {
           if (enemy.dead || proj.hitIds.has(enemy.id)) continue;
           if (Math.hypot(enemy.x - proj.x, enemy.y - proj.y) <= enemy.radius + proj.radius) {
@@ -1738,14 +1838,12 @@ export class GameEngine {
           }
         }
 
-        // Check breakables if still alive
         if (!destroyed) {
           for (const brk of this.breakables) {
             if (brk.respawnTimer > 0 || proj.hitIds.has(brk.id)) continue;
             if (Math.hypot(brk.x - proj.x, brk.y - proj.y) <= brk.radius + proj.radius) {
               proj.hitIds.add(brk.id);
               this.damageBreakable(brk, proj.damage, proj.element);
-              // Fire explosions also affect nearby enemies/objects when hitting breakables
               if (proj.element === 'fire' && proj.explosionRadius && proj.explosionRatio) {
                 this.triggerFireExplosion(
                   brk.x,
@@ -1774,7 +1872,6 @@ export class GameEngine {
           this.projectiles.splice(i, 1);
         }
       } else {
-        // Enemy projectile hitting sanctuary boundary dissipates cleanly
         if (this.isInsideAnySanctuary(proj.x, proj.y, 0)) {
           this.spawnParticle(proj.x, proj.y, 0, 0, '#34d399', 5, 0.22, 'diamond');
           this.projectiles.splice(i, 1);
@@ -1890,14 +1987,11 @@ export class GameEngine {
     if (this.onToastCallback) this.onToastCallback(toast);
   }
 
-  // === Bag & Gear Swapping API ===
-
   public equipWeapon(weaponUid: string, targetSlotIndex: number): void {
     if (targetSlotIndex < 0 || targetSlotIndex >= this.player.unlockedSlots) return;
     const owned = this.player.weapons.find((w) => w.uid === weaponUid);
     if (!owned) return;
 
-    // If weapon is already in another slot, swap the two slots cleanly
     const existingSlot = this.player.equippedWeaponUids.indexOf(weaponUid);
     const previousInTarget = this.player.equippedWeaponUids[targetSlotIndex];
 
@@ -1907,7 +2001,6 @@ export class GameEngine {
     this.player.equippedWeaponUids[targetSlotIndex] = weaponUid;
     owned.isNew = false;
 
-    // Place floating weapon right near player so it glides in smoothly
     const fw = this.floatingWeapons[targetSlotIndex];
     if (fw) {
       fw.cooldownTimer = Math.min(fw.cooldownTimer, 0.25);
@@ -1938,9 +2031,8 @@ export class GameEngine {
 
   public getHudSnapshot(): HudSnapshot {
     const p = this.player;
-    const zone = getZoneAt(p.x, p.y);
+    const sector = getSectorAt(p.x, p.y);
 
-    // Find active or nearby boss for boss health bar
     let nearestBoss: HudSnapshot['nearestBoss'] = null;
     let nearestBossDist = 520;
     for (const enemy of this.enemies) {
@@ -1955,8 +2047,8 @@ export class GameEngine {
           title: tpl.bossTitle ?? '',
           hp: enemy.hp,
           maxHp: enemy.maxHp,
-          weakness: tpl.weakness,
-          resistance: tpl.resistance,
+          weakness: enemy.weakness,
+          elementArmor: enemy.elementArmor,
           element: tpl.element,
         };
       }
@@ -1972,9 +2064,13 @@ export class GameEngine {
       regenPerSec: Math.round(this.getRegenPerSec() * 10) / 10,
       inSanctuary: p.inSanctuary,
       sanctuaryName: p.sanctuaryName,
-      zoneName: zone.name,
-      zoneSubtitle: zone.subtitle,
-      zoneAccent: zone.accentColor,
+      sectorRing: sector.ring,
+      sectorName: sector.name,
+      sectorSubtitle: sector.subtitle,
+      sectorAccent: sector.accentColor,
+      sectorWeakness: sector.weakness,
+      sectorArmor: sector.elementArmor,
+      sectorBuffLabel: sector.buff?.label,
       unlockedSlots: p.unlockedSlots,
       equippedWeaponUids: [...p.equippedWeaponUids],
       equippedArmorUid: p.equippedArmorUid,
@@ -2010,7 +2106,7 @@ export class GameEngine {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage restrictions
     }
   }
 
@@ -2055,7 +2151,7 @@ export class GameEngine {
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch {
-      // Ignore storage restrictions in sandboxed previews
+      // Ignore storage restrictions
     }
     this.player = this.createInitialPlayer();
     this.initFloatingWeapons();
@@ -2068,6 +2164,6 @@ export class GameEngine {
     this.populateWorld();
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
-    this.pushToast('New Journey Started', 'Break crystals outside Sanctuary Heart to grow!', '#34d399');
+    this.pushToast('New Journey Started', 'Break neutral crystals in Ring 1 to grow!', '#34d399');
   }
 }

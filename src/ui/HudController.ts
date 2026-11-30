@@ -1,4 +1,4 @@
-import { ELEMENT_ORDER, ELEMENTS } from '../game/data/elements';
+import { ELEMENT_ORDER, ELEMENTS, getArmoredElements } from '../game/data/elements';
 import { ARMORS, BOSS_SLOT_UNLOCK_NAMES, WEAPONS } from '../game/data/gear';
 import type { GameEngine } from '../game/engine/GameEngine';
 import type { Renderer } from '../game/render/Renderer';
@@ -20,6 +20,7 @@ export class HudController {
   private statsSubText!: HTMLElement;
   private zoneNameEl!: HTMLElement;
   private zoneSubEl!: HTMLElement;
+  private zonePillsEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossTitleEl!: HTMLElement;
@@ -39,6 +40,7 @@ export class HudController {
   private resetBtn!: HTMLButtonElement;
 
   private lastDockSignature = '';
+  private lastSectorSig = '';
 
   private root: HTMLElement;
   private engine: GameEngine;
@@ -75,7 +77,8 @@ export class HudController {
         </div>
         <div class="zone-strip">
           <div class="zone-name" id="hud-zone-name">Sanctuary Heart</div>
-          <div class="zone-sub" id="hud-zone-sub">Safe Zone · Rapid Arcane Healing</div>
+          <div class="zone-sub" id="hud-zone-sub">Safe Courtyard · Rapid Arcane Healing</div>
+          <div class="zone-pills" id="hud-zone-pills"></div>
         </div>
       </div>
 
@@ -118,7 +121,7 @@ export class HudController {
           <div class="bag-header">
             <div>
               <h2>Arcane Bag</h2>
-              <p class="bag-subtitle">All collected weapons &amp; armor stay here — swap freely to exploit enemy weaknesses.</p>
+              <p class="bag-subtitle">All collected weapons &amp; armor stay here — swap freely to exploit sector weaknesses.</p>
             </div>
             <button class="close-btn" id="btn-bag-close" aria-label="Close Bag">✕</button>
           </div>
@@ -126,7 +129,7 @@ export class HudController {
           <div class="bag-tabs">
             <button class="tab-btn active" data-tab="weapons" id="tab-weapons">Weapons</button>
             <button class="tab-btn" data-tab="armor" id="tab-armor">Armor &amp; Wards</button>
-            <div class="matchup-hint">Weak: <strong>1.65×</strong> · Resist: <strong>0.6×</strong></div>
+            <div class="matchup-hint">Weak: <strong>1.65×</strong> · Armor: <strong>0.7×</strong> · Heavy Armor: <strong>0.3×</strong></div>
           </div>
 
           <div class="bag-slot-strip" id="bag-slot-strip"></div>
@@ -145,10 +148,9 @@ export class HudController {
           </div>
           <ul class="help-list">
             <li><strong>Move:</strong> Use <code>WASD</code> / <code>Arrow Keys</code> or <strong>Click &amp; Drag</strong> anywhere to steer with the virtual joystick. Your orbiting spells cast automatically.</li>
-            <li><strong>Grow Stronger Directly:</strong> Shatter crystals, monoliths, and urns outside the Sanctuary to gain permanent <strong>Spell Power</strong> and <strong>Max HP</strong>.</li>
-            <li><strong>Sanctuary Fast Healing:</strong> Step back into the emerald <strong>Sanctuary Heart</strong> (or outer Wayshrines) to heal rapidly — enemies cannot enter.</li>
-            <li><strong>Bosses Unlock New Weapon Slots:</strong> Defeat <strong>Voltaic Warden</strong> (Slot 2 · Lightning), <strong>Glacial Sovereign</strong> (Slot 3 · Frost), and <strong>Inferno Overlord</strong> (Slot 4 · Fire).</li>
-            <li><strong>Swap Gear for Weaknesses:</strong> Check the element badge above enemies &amp; bosses, then press <code>B</code> to open your Bag and equip countering Weapons &amp; Armor.</li>
+            <li><strong>Ring 1 (Neutral):</strong> No weaknesses or buffs — shatter crystals &amp; fight wisps to grow Spell Power and Max HP, then beat <strong>Voltaic Warden</strong> (East) to unlock Slot 2 &amp; Lightning.</li>
+            <li><strong>Outer Ring Sectors:</strong> Ring 2 (3 sectors) and Ring 3 (4 sectors) introduce elemental weaknesses, buffs, and armor against older magic types — press <code>B</code> to swap gear for each sector!</li>
+            <li><strong>Sanctuary Fast Healing:</strong> Step back into <strong>Sanctuary Heart</strong> or outer Wayshrines to heal rapidly while enemies leash away.</li>
           </ul>
         </div>
       </div>
@@ -161,6 +163,7 @@ export class HudController {
     this.statsSubText = this.root.querySelector('#hud-stats-sub')!;
     this.zoneNameEl = this.root.querySelector('#hud-zone-name')!;
     this.zoneSubEl = this.root.querySelector('#hud-zone-sub')!;
+    this.zonePillsEl = this.root.querySelector('#hud-zone-pills')!;
     this.bossBarWrap = this.root.querySelector('#hud-boss-wrap')!;
     this.bossNameEl = this.root.querySelector('#hud-boss-name')!;
     this.bossTitleEl = this.root.querySelector('#hud-boss-title')!;
@@ -285,9 +288,36 @@ export class HudController {
     this.powerText.textContent = `${snap.power}`;
     this.statsSubText.textContent = `${snap.objectsBroken} broken · ${snap.kills} slain`;
 
-    this.zoneNameEl.textContent = snap.zoneName;
-    this.zoneNameEl.style.color = snap.zoneAccent;
-    this.zoneSubEl.textContent = snap.zoneSubtitle;
+    const sectorSig = `${snap.sectorName}|${snap.sectorWeakness ?? ''}|${snap.sectorBuffLabel ?? ''}`;
+    if (sectorSig !== this.lastSectorSig) {
+      this.lastSectorSig = sectorSig;
+      this.zoneNameEl.textContent = snap.sectorName;
+      this.zoneNameEl.style.color = snap.sectorAccent;
+      this.zoneSubEl.textContent = snap.sectorSubtitle;
+
+      const pills: string[] = [];
+      if (snap.sectorRing === 1) {
+        pills.push('<span class="sector-pill neutral">Neutral · No Weaknesses or Buffs</span>');
+      } else if (snap.sectorRing >= 2) {
+        if (snap.sectorWeakness) {
+          const wm = ELEMENTS[snap.sectorWeakness];
+          pills.push(
+            `<span class="sector-pill" style="border-color:${wm.color};color:${wm.core}">Weak: ${wm.name}</span>`,
+          );
+        }
+        const armored = getArmoredElements(snap.sectorArmor);
+        for (const a of armored) {
+          const am = ELEMENTS[a.element];
+          pills.push(
+            `<span class="sector-pill armor">${a.heavy ? 'Heavy Armor' : 'Armor'}: ${am.shortLabel}</span>`,
+          );
+        }
+        if (snap.sectorBuffLabel) {
+          pills.push(`<span class="sector-pill buff">Buff: ${snap.sectorBuffLabel}</span>`);
+        }
+      }
+      this.zonePillsEl.innerHTML = pills.join('');
+    }
 
     // Boss bar
     if (snap.nearestBoss) {
@@ -300,16 +330,21 @@ export class HudController {
       this.bossHpFill.style.background = ELEMENTS[b.element].color;
       this.bossHpText.textContent = `${Math.ceil(b.hp)} / ${b.maxHp}`;
 
-      const weakMeta = ELEMENTS[b.weakness];
-      const resHtml = b.resistance
-        ? `<span class="match-pill resist">RES: ${ELEMENTS[b.resistance].name}</span>`
-        : '';
-      this.bossMatchupEl.innerHTML = `
-        <span class="match-pill weak" style="border-color:${weakMeta.color};color:${weakMeta.core}">
-          WEAK TO: ${weakMeta.name.toUpperCase()}
-        </span>
-        ${resHtml}
-      `;
+      const bossPills: string[] = [];
+      if (b.weakness) {
+        const weakMeta = ELEMENTS[b.weakness];
+        bossPills.push(
+          `<span class="match-pill weak" style="border-color:${weakMeta.color};color:${weakMeta.core}">WEAK: ${weakMeta.name.toUpperCase()}</span>`,
+        );
+      } else {
+        bossPills.push('<span class="match-pill resist">NEUTRAL</span>');
+      }
+      for (const a of getArmoredElements(b.elementArmor)) {
+        bossPills.push(
+          `<span class="match-pill resist">${a.heavy ? 'HEAVY ARM' : 'ARM'}: ${ELEMENTS[a.element].shortLabel}</span>`,
+        );
+      }
+      this.bossMatchupEl.innerHTML = bossPills.join('');
     } else {
       this.bossBarWrap.classList.add('hidden');
     }

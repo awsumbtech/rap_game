@@ -1,4 +1,4 @@
-import type { ElementMeta, ElementType } from '../types';
+import type { ElementArmorMap, ElementMeta, ElementType } from '../types';
 
 export const ELEMENTS: Record<ElementType, ElementMeta> = {
   arcane: {
@@ -42,18 +42,30 @@ export const ELEMENTS: Record<ElementType, ElementMeta> = {
 export const ELEMENT_ORDER: ElementType[] = ['arcane', 'lightning', 'frost', 'fire'];
 
 export const WEAKNESS_MULTIPLIER = 1.65;
-export const RESISTANCE_MULTIPLIER = 0.6;
 
 export function getElementDamageMultiplier(
   attackElement: ElementType,
   targetWeakness?: ElementType,
-  targetResistance?: ElementType,
-): { mult: number; relation: 'weak' | 'resist' | 'neutral' } {
+  targetArmor?: ElementArmorMap,
+): { mult: number; relation: 'weak' | 'armored' | 'heavy_armor' | 'neutral' } {
   if (targetWeakness && attackElement === targetWeakness) {
     return { mult: WEAKNESS_MULTIPLIER, relation: 'weak' };
   }
-  if (targetResistance && attackElement === targetResistance) {
-    return { mult: RESISTANCE_MULTIPLIER, relation: 'resist' };
+  const armorMult = targetArmor?.[attackElement];
+  if (typeof armorMult === 'number' && armorMult < 0.99) {
+    return {
+      mult: armorMult,
+      relation: armorMult <= 0.45 ? 'heavy_armor' : 'armored',
+    };
   }
   return { mult: 1, relation: 'neutral' };
+}
+
+export function getArmoredElements(armor?: ElementArmorMap): Array<{ element: ElementType; mult: number; heavy: boolean }> {
+  if (!armor) return [];
+  return ELEMENT_ORDER.filter((el) => typeof armor[el] === 'number' && (armor[el] as number) < 0.99).map((el) => ({
+    element: el,
+    mult: armor[el] as number,
+    heavy: (armor[el] as number) <= 0.45,
+  }));
 }

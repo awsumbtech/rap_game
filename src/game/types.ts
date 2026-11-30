@@ -2,6 +2,8 @@ export type ElementType = 'arcane' | 'lightning' | 'frost' | 'fire';
 
 export type GearTier = 1 | 2 | 3;
 
+export type ElementArmorMap = Partial<Record<ElementType, number>>;
+
 export interface ElementMeta {
   id: ElementType;
   name: string;
@@ -24,23 +26,19 @@ export interface WeaponDefinition {
   cooldown: number;
   range: number;
   projectileSpeed: number; // 0 = instant arc (Lightning)
-  // Arcane traits
   boltCount?: number;
   pierce?: number;
-  // Lightning traits
   branchCount?: number;
   branchRange?: number;
   branchDecay?: number;
   secondaryBranch?: number;
-  // Frost traits
-  slowFactor?: number; // e.g. 0.45 reduces enemy attack speed & move speed
+  slowFactor?: number;
   slowDuration?: number;
   freezeChance?: number;
   freezeDuration?: number;
   frostbiteDpsRatio?: number;
   iceBurstRadius?: number;
   iceBurstRatio?: number;
-  // Fire traits
   burnDpsRatio?: number;
   burnDuration?: number;
   burnSpreadRadius?: number;
@@ -56,11 +54,11 @@ export interface ArmorDefinition {
   description: string;
   bonusHp: number;
   bonusPower: number;
-  bonusRegenPct: number; // % of max HP per second
+  bonusRegenPct: number;
   resistElement?: ElementType;
-  resistAmount?: number; // 0..0.6
+  resistAmount?: number;
   boostElement?: ElementType;
-  boostAmount?: number; // 0..0.5
+  boostAmount?: number;
   accentColor: string;
 }
 
@@ -78,16 +76,37 @@ export interface OwnedArmor {
   isNew?: boolean;
 }
 
-export interface ZoneDefinition {
+export type BiomeTheme = 'sanctuary' | 'meadow' | 'storm' | 'frost' | 'ash' | 'cinder' | 'obsidian';
+
+export interface SectorBuff {
   id: string;
-  index: number;
+  label: string;
+  description: string;
+  hpMult?: number;
+  damageMult?: number;
+  speedMult?: number;
+  attackRateMult?: number;
+}
+
+export interface SectorDefinition {
+  id: string;
+  ring: number; // 0 = sanctuary, 1 = inner neutral, 2 = 3 sectors, 3 = 4 sectors
   name: string;
   subtitle: string;
+  difficultyRank: number; // 0..7
+  theme: BiomeTheme;
   innerRadius: number;
   outerRadius: number;
+  // Angle range in radians (-PI to PI or 0 to 2*PI normalized in lookup)
+  startAngleDeg: number;
+  endAngleDeg: number;
   groundColor: string;
+  groundTint: string;
   accentColor: string;
-  ringColor: string;
+  borderColor: string;
+  weakness?: ElementType;
+  elementArmor?: ElementArmorMap;
+  buff?: SectorBuff;
 }
 
 export interface SanctuaryZone {
@@ -99,10 +118,39 @@ export interface SanctuaryZone {
   isMain: boolean;
 }
 
+export type PropKind =
+  | 'sanctuary_pillar'
+  | 'ruin_column'
+  | 'meadow_tuft'
+  | 'moss_patch'
+  | 'storm_pylon'
+  | 'storm_crater'
+  | 'ice_lake'
+  | 'frost_pine'
+  | 'frost_arch'
+  | 'lava_fissure'
+  | 'basalt_pillar'
+  | 'obsidian_monolith'
+  | 'gate_obelisk';
+
+export interface WorldProp {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  radius: number;
+  scale: number;
+  rotation: number;
+  solid: boolean;
+  layer: 'ground' | 'tall';
+  accentColor: string;
+  seed: number;
+}
+
 export interface BreakableTemplate {
   id: string;
   name: string;
-  zoneIndex: number;
+  ring: number;
   shape: 'crystal' | 'monolith' | 'urn' | 'obelisk' | 'glacier' | 'core';
   radius: number;
   maxHp: number;
@@ -111,6 +159,7 @@ export interface BreakableTemplate {
   primaryColor: string;
   accentColor: string;
   weakness?: ElementType;
+  elementArmor?: ElementArmorMap;
   respawnTime: number;
 }
 
@@ -124,19 +173,22 @@ export interface BreakableEntity {
   radius: number;
   rotation: number;
   hitFlash: number;
-  respawnTimer: number; // >0 means currently broken & waiting to respawn
+  respawnTimer: number;
   spawnAnchorX: number;
   spawnAnchorY: number;
+  weakness?: ElementType;
+  elementArmor?: ElementArmorMap;
 }
 
 export interface EnemyTemplate {
   id: string;
   name: string;
-  zoneIndex: number;
+  ring: number;
   isBoss: boolean;
   element: ElementType;
-  weakness: ElementType;
-  resistance?: ElementType;
+  weakness?: ElementType;
+  elementArmor?: ElementArmorMap;
+  buffLabel?: string;
   radius: number;
   maxHp: number;
   damage: number;
@@ -151,14 +203,25 @@ export interface EnemyTemplate {
   armorDropChance: number;
   weaponDropPool: string[];
   armorDropPool: string[];
-  // Boss-specific
   bossId?: string;
   bossTitle?: string;
-  unlocksSlotNumber?: number; // 2, 3, or 4
+  unlocksSlotNumber?: number;
   guaranteedFirstWeaponId?: string;
   guaranteedFirstArmorId?: string;
   respawnTime: number;
-  shape: 'wisp' | 'sentinel' | 'stalker' | 'golem' | 'wraith' | 'knight' | 'fiend' | 'archon' | 'boss_lightning' | 'boss_frost' | 'boss_fire' | 'boss_apex';
+  shape:
+    | 'wisp'
+    | 'sentinel'
+    | 'stalker'
+    | 'golem'
+    | 'wraith'
+    | 'knight'
+    | 'fiend'
+    | 'archon'
+    | 'boss_lightning'
+    | 'boss_frost'
+    | 'boss_fire'
+    | 'boss_apex';
 }
 
 export interface StatusEffects {
@@ -175,6 +238,7 @@ export interface StatusEffects {
 export interface EnemyEntity {
   id: string;
   templateId: string;
+  sectorId: string;
   x: number;
   y: number;
   spawnX: number;
@@ -183,7 +247,13 @@ export interface EnemyEntity {
   vy: number;
   hp: number;
   maxHp: number;
+  damage: number;
+  moveSpeed: number;
+  attackCooldown: number;
   radius: number;
+  weakness?: ElementType;
+  elementArmor?: ElementArmorMap;
+  buffLabel?: string;
   attackTimer: number;
   specialTimer: number;
   hitFlash: number;
@@ -192,7 +262,6 @@ export interface EnemyEntity {
   dead: boolean;
   respawnTimer: number;
   status: StatusEffects;
-  // Boss telegraphing state
   telegraph?: {
     kind: 'ring' | 'bolts' | 'meteor' | 'nova';
     x: number;
@@ -221,7 +290,6 @@ export interface Projectile {
   maxLife: number;
   pierceLeft: number;
   hitIds: Set<string>;
-  // Element behavior payload
   slowFactor?: number;
   slowDuration?: number;
   freezeChance?: number;
@@ -321,8 +389,8 @@ export interface PlayerState {
   baseMaxHp: number;
   basePower: number;
   moveSpeed: number;
-  unlockedSlots: number; // starts at 1, up to 4
-  equippedWeaponUids: Array<string | null>; // length 4
+  unlockedSlots: number;
+  equippedWeaponUids: Array<string | null>;
   equippedArmorUid: string | null;
   weapons: OwnedWeapon[];
   armors: OwnedArmor[];
@@ -364,9 +432,13 @@ export interface HudSnapshot {
   regenPerSec: number;
   inSanctuary: boolean;
   sanctuaryName: string | null;
-  zoneName: string;
-  zoneSubtitle: string;
-  zoneAccent: string;
+  sectorRing: number;
+  sectorName: string;
+  sectorSubtitle: string;
+  sectorAccent: string;
+  sectorWeakness?: ElementType;
+  sectorArmor?: ElementArmorMap;
+  sectorBuffLabel?: string;
   unlockedSlots: number;
   equippedWeaponUids: Array<string | null>;
   equippedArmorUid: string | null;
@@ -382,8 +454,8 @@ export interface HudSnapshot {
     title: string;
     hp: number;
     maxHp: number;
-    weakness: ElementType;
-    resistance?: ElementType;
+    weakness?: ElementType;
+    elementArmor?: ElementArmorMap;
     element: ElementType;
   } | null;
 }
